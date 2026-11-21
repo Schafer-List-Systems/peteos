@@ -16,7 +16,7 @@ from peteos.engine.events import ApprovalEvent
 
 _logger = logging.getLogger(__name__)
 
-CHANNEL_APPROVAL_WINDOW = 2.0
+CHANNEL_APPROVAL_WINDOW = 0.01
 
 class ApprovalDecision(str, Enum):
     """Possible decisions a hook can return from on_tool_call."""

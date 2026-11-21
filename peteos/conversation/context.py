@@ -706,22 +706,33 @@ class Context:
     def strip_thinking(self) -> "Context":
         """Fork removing thinking content parts from all messages.
 
-        Empty messages (no non-thinking content parts) are skipped.
-        Messages are copied by value, not shared.
+        Messages whose content is empty after stripping (thinking-only or
+        empty messages) are dropped from the fork entirely, taking their
+        emptied partitions' anchors with them. Messages are copied by
+        value, not shared.
         """
-        child = self.fork_insert_sequence()
-        stripped: list[Message] = []
+        # Selection is a pure read: a message survives when it keeps at
+        # least one non-thinking content part. Thinking-only and empty
+        # messages drop out of the selection entirely.
+        selected: set[Message] = set()
+        for msg in self.messages:
+            if any(part.type != "thinking" for part in msg.content):
+                selected.add(msg)
+
+        # Fork via private method — the child's anchors are rebuilt from
+        # the selection, so no anchor can outlive the messages it
+        # partitioned.
+        child = self._fork(selected)
+
+        # Thinking parts are removed from the child's copies by REBINDING
+        # content, never by mutating: the content lists are shared with
+        # the parent, and rebinding leaves the parent's thinking intact.
         for msg in child.messages:
-            raw = dict(msg.raw_dict)
-            raw_content = [
+            msg.raw_dict["content"] = [
                 part.raw_dict for part in msg.content
                 if part.type != "thinking"
             ]
-            if raw_content:
-                raw["content"] = raw_content
-                stripped.append(Message.from_dict(raw))
-        child._messages = stripped
-        child._json_dict["messages"] = [m.raw_dict for m in stripped]
+
         return child
 
     def _strip_dangling_tool_results(self, messages: list[Message]) -> list[Message]:
