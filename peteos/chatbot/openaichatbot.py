@@ -351,6 +351,12 @@ class OpenAIChatBot(ChatBot):
                     else:
                         # Multi-part: use content array
                         msg_dict["content"] = content_parts
+                else:
+                    # The wire format has no way to express "nothing here":
+                    # a missing content key serializes as nil and providers
+                    # reject it. Thinking lives in "reasoning", so an empty
+                    # string keeps the turn valid.
+                    msg_dict["content"] = ""
 
                 if tool_calls:
                     msg_dict["tool_calls"] = tool_calls
