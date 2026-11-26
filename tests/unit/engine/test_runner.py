@@ -1225,3 +1225,97 @@ class TestRunnerGetContext:
         result = await outer()
         assert len(ctx_refs) == 1
         assert ctx_refs[0] is result
+
+
+class TestChatbotSelectionHook:
+    """Tests for the select_chatbot hook point and lazy resolution."""
+
+    async def test_hook_returning_chatbot_wins(self, chatbot_manager_mock):
+        """A registered hook's ChatBot is used and cached on the runner."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        runner = Runner(agent=agent, session=session)
+
+        hooked = _make_mock_chatbot(content=[{"type": "text", "text": "hi"}])
+        runner.hooks["test", "select_chatbot"] = [lambda runner: hooked]
+
+        response, chatbot = await runner._send_to_chatbot()
+        assert chatbot is hooked
+        assert runner._chatbot is hooked
+        assert response.message.content[0].text == "hi"
+
+    async def test_hook_none_is_hard_stop_on_first_send(self, chatbot_manager_mock):
+        """A hook returning None with no current chatbot fails the first send."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        runner = Runner(agent=agent, session=session)
+        runner.hooks["test", "select_chatbot"] = [lambda runner: None]
+
+        with pytest.raises(RuntimeError, match="No chatbot available"):
+            await runner._send_to_chatbot()
+        assert runner._chatbot is None
+
+    async def test_no_hook_uses_default_strategy(self, chatbot_manager_mock):
+        """Without hooks, the default strategy resolves from the registry."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        runner = Runner(agent=agent, session=session)
+
+        chatbot = await runner._resolve_chatbot()
+        assert chatbot is chatbot_manager_mock.list_chatbots.return_value[0][1]
+
+    async def test_injected_chatbot_skips_hook(self, chatbot_manager_mock):
+        """A constructor-injected chatbot pins the runner — the hook is not consulted."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        injected = _make_mock_chatbot()
+        runner = Runner(agent=agent, session=session, chatbot=injected)
+
+        called = []
+        runner.hooks["test", "select_chatbot"] = [lambda runner: called.append(1)]
+
+        response, chatbot = await runner._send_to_chatbot()
+        assert chatbot is injected
+        assert called == []
+
+    async def test_switch_chatbot_re_resolves_through_hook(self, chatbot_manager_mock):
+        """The hook is re-invoked per switch — it picks up changed state."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        first = _make_mock_chatbot()
+        second = _make_mock_chatbot()
+        runner = Runner(agent=agent, session=session, chatbot=first)
+
+        holder = {"chatbot": first}
+        runner.hooks["test", "select_chatbot"] = [lambda runner: holder["chatbot"]]
+
+        await runner.switch_chatbot()
+        assert runner._chatbot is first
+
+        holder["chatbot"] = second
+        await runner.switch_chatbot()
+        assert runner._chatbot is second
+
+    async def test_switch_keeps_current_when_hook_returns_none(self, chatbot_manager_mock):
+        """A hook returning None keeps the current chatbot — no fallback."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        current = _make_mock_chatbot()
+        runner = Runner(agent=agent, session=session, chatbot=current)
+        runner.hooks["test", "select_chatbot"] = [lambda runner: None]
+
+        result = await runner.switch_chatbot()
+
+        assert result is current
+        assert runner._chatbot is current
+
+    async def test_switch_raises_when_nothing_to_keep(self, chatbot_manager_mock):
+        """Switching with no resolution and no current chatbot raises."""
+        session = _make_mock_session()
+        agent = _make_mock_agent(session)
+        runner = Runner(agent=agent, session=session)
+        runner.hooks["test", "select_chatbot"] = [lambda runner: None]
+
+        with pytest.raises(RuntimeError, match="No chatbot available"):
+            await runner.switch_chatbot()
+        assert runner._chatbot is None

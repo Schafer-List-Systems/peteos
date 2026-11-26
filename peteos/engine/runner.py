@@ -125,7 +125,10 @@ class Runner(ActiveClass):
             auto_approve_tools=list(agent.role.auto_approve_tools),
             tool_failure_policy="continue",
         )
-        self._chatbot: ChatBot = chatbot or self._select_chatbot()
+        # An explicitly injected chatbot pins the runner: the select_chatbot
+        # hook is not consulted and the injection survives for the runner's
+        # lifetime. Without one, the chatbot resolves lazily on first send.
+        self._chatbot: ChatBot | None = chatbot
         self._sandbox: Sandbox | None = None
         self._sandbox_builder: SandboxBuilder | None = None
         self._max_truncation_retries = agent.role.max_truncation_retries
@@ -201,7 +204,11 @@ class Runner(ActiveClass):
     # ------------------------------------------------------------------ #
 
     def _select_chatbot(self) -> ChatBot:
-        """Select a ChatBot from the class-level manager based on role.model."""
+        """Select a ChatBot from the class-level manager based on role.model.
+
+        This is the default strategy, used when no select_chatbot hook is
+        registered.
+        """
         chatbots = ChatBotManager.list_chatbots(self._agent.role.model)
         if not chatbots:
             raise ValueError(
@@ -209,6 +216,59 @@ class Runner(ActiveClass):
                 f"for role '{self._agent.role.name}'"
             )
         return chatbots[0][1]
+
+    async def _resolve_chatbot(self) -> ChatBot | None:
+        """Resolve the chatbot through the select_chatbot hook point.
+
+        The hooks receive the runner and return a ChatBot or None. The first
+        hook returning a ChatBot wins. Registered hooks that all return None
+        are a hard stop — the hook spoke, and the default strategy is not a
+        fallback. Without registered hooks the default strategy applies.
+        """
+        callbacks = self.hooks.get("select_chatbot")
+        if not callbacks:
+            return self._select_chatbot()
+
+        for callback in callbacks:
+            result = callback(self)
+            if asyncio.iscoroutine(result):
+                result = await result
+            if result is not None:
+                return result
+        return None
+
+    async def switch_chatbot(self) -> ChatBot:
+        """Re-resolve the chatbot through the hook point and switch to it.
+
+        The switch takes effect with the next send cycle; a cycle already
+        running keeps its snapshot. When the resolution returns nothing and
+        there is no chatbot to keep serving, the switch raises.
+
+        Returns:
+            The chatbot the runner is using after the switch.
+
+        Raises:
+            RuntimeError: If no chatbot could be resolved or kept.
+        """
+        chatbot = await self._resolve_chatbot()
+        if chatbot is None:
+            if self._chatbot is None:
+                raise RuntimeError(
+                    "No chatbot available — the select_chatbot hook resolved nothing"
+                )
+            _logger.warning(
+                "[runner] switch_chatbot: resolution returned nothing — "
+                "keeping the current chatbot"
+            )
+            return self._chatbot
+
+        if self._chatbot is not chatbot:
+            previous = self._chatbot._config.model if self._chatbot else "<none>"
+            _logger.info(
+                "[runner] switching chatbot %s -> %s", previous, chatbot._config.model
+            )
+        self._chatbot = chatbot
+        return chatbot
 
     # ------------------------------------------------------------------ #
     # Context
@@ -487,7 +547,7 @@ class Runner(ActiveClass):
                 return (ExecStatus.PENDING, None)
 
         # --- Phase 1: Call chatbot ---
-        response = await self._send_to_chatbot()
+        response, chatbot = await self._send_to_chatbot()
 
         # --- Phase 2: Error handling ---
         if "error" in response.data:
@@ -495,7 +555,7 @@ class Runner(ActiveClass):
             return (ExecStatus.CRITICAL, None)
 
         # --- Phase 2.5: Handle max_tokens truncation (answer too long) ---
-        truncation_result = await self._handle_response_truncation(response)
+        truncation_result = await self._handle_response_truncation(response, chatbot)
         if truncation_result is not None:
             return truncation_result
 
@@ -598,16 +658,33 @@ class Runner(ActiveClass):
 
         return True
 
-    async def _send_to_chatbot(self) -> Any:
+    async def _send_to_chatbot(self) -> tuple[Any, ChatBot]:
         """Materialize context, send to the LLM, and drain the response stream.
 
         Handles materialization, before_send_to_chatbot, the actual send,
         stream draining, and after_receive_from_chatbot. The caller receives
         the ChatBotResponse for downstream processing only.
 
+        The chatbot resolves lazily on first send and is snapshotted for the
+        whole cycle — a concurrent switch cannot split the cycle across two
+        chatbots.
+
         Returns:
-            The ChatBotResponse from the chatbot.
+            A (ChatBotResponse, ChatBot) tuple — the response and the
+            chatbot snapshot that produced it.
         """
+        # The chatbot resolves lazily on first send and is snapshotted for
+        # the whole cycle — a concurrent switch cannot split the cycle
+        # across two chatbots.
+        chatbot = self._chatbot
+        if chatbot is None:
+            chatbot = await self._resolve_chatbot()
+            if chatbot is None:
+                raise RuntimeError(
+                    "No chatbot available — the select_chatbot hook resolved nothing"
+                )
+            self._chatbot = chatbot
+
         # Materialize the session context so the chatbot receives a complete view.
         self._session.materialize()
         ctx = self._session.active_context
@@ -625,7 +702,7 @@ class Runner(ActiveClass):
             # Notify listeners the context is about to be sent.
             await self.call_hooks("before_send_to_chatbot", self, ctx)
 
-            response = await self._chatbot.send_context(ctx)
+            response = await chatbot.send_context(ctx)
             async for _ in response:
                 pass
         except ContextOverflowError:
@@ -634,7 +711,7 @@ class Runner(ActiveClass):
             _logger.debug(
                 "[runner] _send_to_chatbot: ContextOverflowError — invoking truncation handler",
             )
-            if not await self._handle_context_exhaustion():
+            if not await self._handle_context_exhaustion(chatbot):
                 raise
 
             # Truncation handler reduced the context. Retry with the updated
@@ -643,14 +720,14 @@ class Runner(ActiveClass):
                 "[runner] _send_to_chatbot: Retrying with reduced context (no hooks)",
             )
             await self.call_hooks("before_send_to_chatbot", self, self._session.active_context)
-            response = await self._chatbot.send_context(self._session.active_context)
+            response = await chatbot.send_context(self._session.active_context)
             async for _ in response:
                 pass
 
         # Stamp each content part with the backend and model of origin.
         # Error responses carry no message — step() handles them as CRITICAL.
         if response.message is not None:
-            origin = f"{self._chatbot._config.name}:{self._chatbot._config.model}"
+            origin = f"{chatbot._config.name}:{chatbot._config.model}"
             for part in response.message.content:
                 part.origin = origin
 
@@ -673,10 +750,10 @@ class Runner(ActiveClass):
             elif part.type == "thinking":
                 _logger.debug("[runner] step():   content_part[%d] thinking=%s", i, json.dumps(part.text))
 
-        return response
+        return response, chatbot
 
     async def _handle_response_truncation(
-        self, response: ChatBotResponse
+        self, response: ChatBotResponse, chatbot: ChatBot
     ) -> tuple[ExecStatus, Message] | None:
         """Handle a response that was truncated by max_tokens.
 
@@ -698,11 +775,11 @@ class Runner(ActiveClass):
 
         estimated_max_context = (
             self._session.active_context.total_token_count()
-            + self._chatbot._config.max_tokens
+            + chatbot._config.max_tokens
         )
-        prev = self._chatbot._config.max_context_limit
+        prev = chatbot._config.max_context_limit
         if estimated_max_context < prev:
-            self._chatbot._config.max_context_limit = estimated_max_context
+            chatbot._config.max_context_limit = estimated_max_context
             _logger.debug(
                 "[runner] _handle_response_truncation: max_context_limit %d -> %d (tightened from truncation)",
                 prev,
@@ -766,7 +843,7 @@ class Runner(ActiveClass):
 
         return (ExecStatus.CONTINUE, truncated_msg)
 
-    async def _handle_context_exhaustion(self) -> bool:
+    async def _handle_context_exhaustion(self, chatbot: ChatBot) -> bool:
         """Handle a confirmed context overflow from the LLM backend.
 
         Tightens the learned upper bound to the context size that just failed,
@@ -780,7 +857,7 @@ class Runner(ActiveClass):
             learned bounds available yet).
         """
         # Tighten the learned upper bound to the size that just failed.
-        cfg = self._chatbot._config
+        cfg = chatbot._config
         failed_size = self._session.active_context.total_token_count() + cfg.max_tokens
         if failed_size < cfg.context_limit_ceil:
             cfg.context_limit_ceil = failed_size

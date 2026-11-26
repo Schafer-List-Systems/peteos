@@ -123,7 +123,12 @@ class TestRunnerInit:
 
     @pytest.mark.asyncio
     async def test_init_raises_when_no_chatbot_match(self):
-        """Runner raises if ChatBotManager has no matching chatbot."""
+        """An unresolvable chatbot surfaces at first send, not at construction.
+
+        The chatbot resolves lazily through the select_chatbot hook point —
+        with no hooks registered the default strategy raises when the
+        registry has no matching model.
+        """
         role = _make_role()
         agent = MagicMock()
         agent._tool_manager = role._tool_manager
@@ -134,8 +139,9 @@ class TestRunnerInit:
         mock_session = MagicMock()
         mock_session.uuid = str(sid)
 
+        runner = Runner(agent=agent, session=mock_session)
         with pytest.raises(ValueError, match="No ChatBot found"):
-            Runner(agent=agent, session=mock_session)
+            await runner._send_to_chatbot()
 
 
 # ---------------------------------------------------------------------------
