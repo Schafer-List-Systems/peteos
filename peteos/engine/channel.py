@@ -68,6 +68,27 @@ class Channel(ABC):
 
         return self._runner._execution_environment.get_pending_tool_calls()
 
+    async def dispatch_command(self, line: str) -> str:
+        """Dispatch a slash command line through the attached runner.
+
+        Lines starting with a slash are control-plane: they never become
+        conversation messages. The runner parses and executes the command;
+        the response text is returned for the channel to display. Routing
+        by audience — broadcast to all channels, messages for the model —
+        happens inside the runner.
+
+        Args:
+            line: The full command line, including the leading slash.
+
+        Returns:
+            The command's response text for the calling channel.
+        """
+        # Precondition: ensure the channel is attached to a runner.
+        if self._runner is None:
+            raise RuntimeError("Channel is not attached to a runner")
+
+        return await self._runner.dispatch_command(line)
+
     def approve_tool(self, call_id: str) -> None:
         """Vote to approve a pending tool call.
 

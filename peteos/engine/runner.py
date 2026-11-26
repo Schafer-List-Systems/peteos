@@ -13,6 +13,7 @@ from peteos.conversation.session import SessionState
 
 from peteos.sandbox import Sandbox, SandboxBuilder
 from peteos.chatbot import ChatBot, ChatBotResponse, ChatBotManager, Message, ContentPart, ContextOverflowError
+from .commands import HelpCommand, ModelCommand, ModelsCommand, RunnerCommand
 
 from peteos.utils.activeclass import ActiveClass
 from peteos.engine.exec_status import ExecStatus, _merge_exec_status
@@ -129,6 +130,12 @@ class Runner(ActiveClass):
         # hook is not consulted and the injection survives for the runner's
         # lifetime. Without one, the chatbot resolves lazily on first send.
         self._chatbot: ChatBot | None = chatbot
+
+        # Slash-command registry — built-ins registered here; upper layers
+        # may register additional commands for their channels.
+        self._commands: dict[str, RunnerCommand] = {}
+        for command in (HelpCommand(), ModelsCommand(), ModelCommand()):
+            self.register_command(command)
         self._sandbox: Sandbox | None = None
         self._sandbox_builder: SandboxBuilder | None = None
         self._max_truncation_retries = agent.role.max_truncation_retries
@@ -269,6 +276,60 @@ class Runner(ActiveClass):
             )
         self._chatbot = chatbot
         return chatbot
+
+    # ------------------------------------------------------------------ #
+    # Slash commands
+    # ------------------------------------------------------------------ #
+
+    def register_command(self, command: RunnerCommand) -> None:
+        """Register a slash command in the runner's command registry.
+
+        Registering a command with an existing name replaces it.
+
+        Args:
+            command: The command to register.
+        """
+        self._commands[command.name] = command
+
+    async def dispatch_command(self, line: str) -> str:
+        """Dispatch a slash command line and return the response text.
+
+        The command's result is routed by audience: the output returns to
+        the calling channel, a broadcast fans out to every attached channel
+        through the runner's notifications, and a message is queued for the
+        model to reason about.
+
+        Args:
+            line: The full command line, including the leading slash.
+
+        Returns:
+            The command's response text for the calling channel.
+        """
+        parts = line[1:].split(maxsplit=1)
+        if not parts or not parts[0]:
+            return "Usage: /COMMAND [ARGS]"
+
+        name = parts[0].lower()
+        args = parts[1].split() if len(parts) > 1 else []
+
+        command = self._commands.get(name)
+        if command is None:
+            available = ", ".join(f"/{cmd}" for cmd in sorted(self._commands))
+            return f"Unknown command: /{name}. Available: {available}"
+
+        result = await command.execute(self, args)
+
+        # Route the result by audience — output returns to the calling
+        # channel, a broadcast fans out to every attached channel, and a
+        # message is queued for the model to reason about.
+        if result.broadcast is not None:
+            notice = Message.create(
+                "assistant", [ContentPart.create_text(result.broadcast)]
+            )
+            await self.publish_notification(notice)
+        if result.message is not None:
+            self.push_event(result.message)
+        return result.output or ""
 
     # ------------------------------------------------------------------ #
     # Context

@@ -302,3 +302,28 @@ class TestChannelFilters:
         ch.enable_content_type("tool_use", on=False)
         ch.enable_content_type("tool_use", on=True)
         assert "tool_use" not in ch._disabled_content_types
+
+
+class TestChannelDispatchCommand:
+    """Test slash-command dispatch through the base class."""
+
+    @pytest.mark.asyncio
+    async def test_dispatch_delegates_to_runner(self):
+        """Dispatch delegates to the runner and returns its response text."""
+        mock_runner = MagicMock()
+        mock_runner.dispatch_command = AsyncMock(return_value="Available commands: /help")
+        ch = _TestChannel()
+        await ch.attach(mock_runner)
+
+        output = await ch.dispatch_command("/help")
+
+        mock_runner.dispatch_command.assert_awaited_once_with("/help")
+        assert output == "Available commands: /help"
+
+    @pytest.mark.asyncio
+    async def test_dispatch_requires_attached_runner(self):
+        """Dispatching without an attached runner raises."""
+        ch = _TestChannel()
+
+        with pytest.raises(RuntimeError, match="not attached"):
+            await ch.dispatch_command("/help")
