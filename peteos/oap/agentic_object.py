@@ -13,6 +13,9 @@ from dataclasses import dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from peteos.chatbot.chatbot import ChatBot
+from peteos.chatbot.manager import ChatBotManager
+from peteos.chatbot.selection import resolve_chatbot
 from peteos.config import ConfigManager
 from peteos.conversation import ContentPart, Message
 from peteos.conversation.context import Context
@@ -1211,6 +1214,29 @@ class AgenticObject:
         """The directory for this object's persisted state (derived from INSTANCES_DIR/name/)."""
         return ConfigManager.resolve_path(f"{{INSTANCES_DIR}}/{self._oap_json["name"]}/")
 
+    def _select_chatbot(self, runner: Runner) -> ChatBot | None:
+        """Resolve the chatbot for a runner from the model priority ladder.
+
+        The ladder is assembled from the sources only this layer sees — the
+        session's whitelist, the object's own whitelist, and the class role's
+        model pattern — and resolved against the registry's offer. None
+        means the authoritative whitelist matched nothing (hard stop); the
+        runner applies the policy for that case.
+
+        Args:
+            runner: The runner requesting a chatbot for its next send.
+
+        Returns:
+            The resolved ChatBot, or None when no model is viable.
+        """
+        offer = ChatBotManager.list_available()
+        ladder = [
+            runner.session.model_priorities,
+            self._oap_json.get("model_priorities"),
+            runner.agent.role.model,
+        ]
+        return resolve_chatbot(offer, ladder)
+
     async def _start_session(self, session: Session) -> Runner:
         """Create a runner for the session, optionally restore EE state, and start the loop."""
         # Create the runner and configure it with the agent and auto-approve list.
@@ -1223,6 +1249,11 @@ class AgenticObject:
         for name, hook_dict in self._oap_runner_hooks.items():
             for hook_point, callback in hook_dict.items():
                 runner.hooks[name, hook_point] = [lambda *a, _cb=callback: _cb(self, *a)]
+
+        # The object owns chatbot selection for its runners: the hook assembles
+        # the model priority ladder — session, object, class — and resolves it
+        # against the registry's offer.
+        runner.hooks["chatbot-selection", "select_chatbot"] = [self._select_chatbot]
 
         # We build and attach the sandbox for tool execution.
         runner.sandbox_builder = self._create_sandbox_builder(

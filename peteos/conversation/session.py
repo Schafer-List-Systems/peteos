@@ -260,6 +260,17 @@ class Session:
         """Return the list of tool names auto-approved by this session."""
         return self.raw_dict["auto_approve_tools"]
 
+    @property
+    def model_priorities(self) -> dict[str, int] | None:
+        """Return the session's chatbot selection whitelist, or None.
+
+        Maps regex patterns to priorities — a constraint and ordering over
+        the models the backend registry offers. None means the session does
+        not constrain selection and the next level in the resolution ladder
+        applies.
+        """
+        return self._json_dict.get("model_priorities")
+
     @classmethod
     def create(
         cls,

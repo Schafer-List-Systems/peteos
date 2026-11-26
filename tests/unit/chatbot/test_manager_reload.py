@@ -131,6 +131,21 @@ class TestReloadFromJson:
         assert set(ChatBotManager._backends) == {"b1"}
         assert ChatBotManager._backends["b1"].api_type == "mock"
 
+    async def test_list_available_returns_all_models(self):
+        """The offer spans every backend's models, unfiltered and unordered."""
+        await ChatBotManager.reload_from_json({"backends": [
+            _config_entry("b1"), _config_entry("b2"),
+        ]})
+
+        offer = ChatBotManager.list_available()
+        assert len(offer) == 2
+        registry_chatbots = [
+            chatbot
+            for name in ("b1", "b2")
+            for chatbot in ChatBotManager._backends[name].models.values()
+        ]
+        assert {id(chatbot) for _, chatbot in offer} == {id(chatbot) for chatbot in registry_chatbots}
+
 
 class TestAutoReload:
     """Tests for the watchdog-driven config reload."""

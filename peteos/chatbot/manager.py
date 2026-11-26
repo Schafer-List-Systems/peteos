@@ -339,6 +339,22 @@ class ChatBotManager:
         )
 
     @classmethod
+    def list_available(cls) -> List[Tuple[str, Any]]:
+        """List every available model across all backends.
+
+        The offer chatbot selection draws from — unfiltered and unordered.
+        Ranking is the caller's concern.
+
+        Returns:
+            List of (model_id, ChatBot) tuples.
+        """
+        offer: List[Tuple[str, Any]] = []
+        for backend in cls._backends.values():
+            for model_id, chatbot in backend.models.items():
+                offer.append((model_id, chatbot))
+        return offer
+
+    @classmethod
     def list_chatbots(cls, model_regex: str) -> List[Tuple[str, Any]]:
         """List all ChatBot instances matching a regex pattern.
 
