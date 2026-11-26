@@ -1,9 +1,20 @@
-"""ChatBot manager for multiple backend providers."""
+"""ChatBot manager for multiple backend providers.
 
+The manager owns the global backend registry that chatbot selection reads
+from. Backends are the data — created, replaced and removed by
+configuration. Providers are the code — the transport adapters a backend's
+``api_type`` selects from; they are registered at runtime, never defined by
+configuration.
+"""
+
+import asyncio
+import os
 import re
 import socket
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
+
+from watchdog.events import DirDeletedEvent, FileDeletedEvent
 
 from .httpclient import HTTPClient
 from .backendconfig import BackendConfig
@@ -12,7 +23,9 @@ from .backendprovider import BackendProvider
 from .openaiprovider import OpenAIChatBotProvider
 from .anthropicprovider import AnthropicChatBotProvider
 from .geminiprovider import GeminiChatBotProvider
+from peteos.config import ConfigManager
 from peteos.utils import get_logger, json
+from peteos.utils.watchdog import Watchdog
 
 _logger = get_logger(__name__)
 
@@ -34,14 +47,30 @@ class ChatBotManager:
     creation are delegated to BackendProvider instances.
     """
 
-    # Class-level state
+    # The backend registry is the manager's single piece of mutable data —
+    # every selection reads it, reloads replace it wholesale.
     _backends: Dict[str, BackendInfo] = {}
     _timeout: Optional[float] = None
+
+    # The provider registry is the extensibility point: api_type strings map
+    # to adapter instances, and new transports register here instead of
+    # extending hard-coded lists. Backend configs only ever reference these
+    # adapters by name — the configuration selects, the code implements.
     _providers: Dict[str, BackendProvider] = {
         "openai": OpenAIChatBotProvider(),
         "anthropic": AnthropicChatBotProvider(),
         "gemini": GeminiChatBotProvider(),
     }
+
+    # Auto-reload state — installed by enable_auto_reload(), removed by
+    # disable_auto_reload(). All of it lives on the class because the
+    # registry it guards lives on the class.
+    _watchdog: Optional[Watchdog] = None
+    _config_filename: Optional[str] = None
+    _config_path: Optional[Any] = None
+    _pending_reload: Optional[asyncio.Task] = None
+    _reload_lock: Optional[asyncio.Lock] = None
+    _reload_debounce: float = 0.5
 
     def __init__(self, timeout: Optional[float] = None) -> None:
         """Update the default timeout for backward compatibility.
@@ -50,6 +79,7 @@ class ChatBotManager:
             timeout: HTTP request timeout in seconds. Pass None for no timeout.
         """
         if timeout is not None:
+            # The timeout is class-level so every later HTTPClient picks it up.
             ChatBotManager._timeout = timeout
             BackendConfig._default_timeout = timeout
 
@@ -88,6 +118,8 @@ class ChatBotManager:
             ValueError: If backend with same name already exists.
             RuntimeError: If API detection fails.
         """
+        # The name is the registry key — a duplicate would silently shadow
+        # the existing backend's chatbots.
         if name in cls._backends:
             raise ValueError(f"Backend '{name}' already exists")
 
@@ -100,53 +132,73 @@ class ChatBotManager:
         return await cls._add_backend(config)
 
     @classmethod
-    async def _add_backend(cls, config: BackendConfig) -> BackendInfo:
-        """Add a backend from a BackendConfig."""
-        if config.name in cls._backends:
-            raise ValueError(f"Duplicate backend name '{config.name}' in configuration")
+    async def _build_backend(cls, config: BackendConfig) -> BackendInfo:
+        """Build a complete BackendInfo without touching class-level state.
 
+        Detection failure, unknown api_type, or provider errors propagate —
+        the caller decides what a failed build means for the registry.
+
+        Args:
+            config: The backend configuration to build from.
+
+        Returns:
+            A BackendInfo with one ChatBot per discovered model.
+        """
+        # One HTTP client per backend — all of the backend's chatbots share it.
         client = HTTPClient(
             timeout=config.timeout,
             retry_delays=config.retry_delays,
         )
 
-        # Add placeholder before detection so methods can look up url
-        cls._backends[config.name] = BackendInfo(
-            name=config.name,
-            url=config.url,
-            api_type=config.api_type,
-            models={},
-        )
-
-        # Auto-detect api_type or delegate to provider
+        # Resolve the adapter: an explicit api_type must exist in the provider
+        # registry, while a missing one is auto-detected by probing the
+        # registered providers in turn.
         if config.api_type is None:
-            config.api_type, models = await cls._detect_api_and_list_models(config.name, config.api_key)
+            config.api_type, models = await cls._detect_api_and_list_models(config.url, config.api_key)
         else:
             provider = cls._providers.get(config.api_type)
             if provider is None:
                 raise RuntimeError(f"No provider registered for api_type: {config.api_type}")
             models = await provider.list_models(config.url, config.api_key)
 
-        # Create ChatBot instances via provider
+        # One ChatBot per discovered model, each stamped with its priority
+        # from the backend's model_priorities — selection later sorts by it.
         provider = cls._providers[config.api_type]
-        model_ids = models
         chatbots: Dict[str, Any] = {}
-        for model_id in model_ids:
+        for model_id in models:
             chatbot_config = ChatBotConfig.from_dict({
                 **vars(config),
                 "model": model_id,
                 "priority": (config.model_priorities or {}).get(model_id, 0),
             })
-            chatbot = provider.create_chatbot(client, chatbot_config)
-            chatbots[model_id] = chatbot
+            chatbots[model_id] = provider.create_chatbot(client, chatbot_config)
 
-        cls._backends[config.name].api_type = config.api_type
-        cls._backends[config.name].models = chatbots
-        return cls._backends[config.name]
+        return BackendInfo(
+            name=config.name,
+            url=config.url,
+            api_type=config.api_type,
+            models=chatbots,
+        )
+
+    @classmethod
+    async def _add_backend(cls, config: BackendConfig) -> BackendInfo:
+        """Add a backend from a BackendConfig."""
+        # The duplicate check guards the class-level registry — the build
+        # itself never touches class state, so a failure leaves nothing behind.
+        if config.name in cls._backends:
+            raise ValueError(f"Duplicate backend name '{config.name}' in configuration")
+
+        # Build completely, then commit in one step.
+        info = await cls._build_backend(config)
+        cls._backends[config.name] = info
+        return info
 
     @classmethod
     def remove_backend(cls, name: str) -> bool:
         """Remove a backend and all its ChatBot instances.
+
+        Runners holding references to the old chatbots keep theirs — only
+        new selections see the removal.
 
         Args:
             name: Backend identifier.
@@ -162,6 +214,10 @@ class ChatBotManager:
     @classmethod
     def register_provider(cls, api_type: str, provider: "BackendProvider") -> None:
         """Register a new backend provider.
+
+        A registered api_type becomes valid in every backend configuration —
+        reloads validate against this registry, never against a hard-coded
+        list of transports.
 
         Args:
             api_type: Unique API type identifier (e.g. "simple-mock").
@@ -228,7 +284,7 @@ class ChatBotManager:
 
     @staticmethod
     async def _detect_api_and_list_models(
-        backend_name: str, api_key: Optional[str] = None
+        url: str, api_key: Optional[str] = None
     ) -> Tuple[str, List[str]]:
         """Detect API type by probing all providers and listing available models.
 
@@ -240,7 +296,7 @@ class ChatBotManager:
         Probing order: OpenAI -> Anthropic -> Gemini (backward compat).
 
         Args:
-            backend_name: Backend identifier used to look up URL.
+            url: Base URL to probe.
             api_key: Optional API key for authentication.
 
         Returns:
@@ -250,9 +306,10 @@ class ChatBotManager:
             RuntimeError: If no provider succeeds and all errors were soft.
             (Fatal exceptions propagate immediately.)
         """
-        url = ChatBotManager._backends[backend_name].url
         soft_errors: list[str] = []
 
+        # Probe the built-in transports in turn — the first provider that
+        # lists models wins, so the probing order is also the preference order.
         for api_type, provider_name in [
             ("openai", "OpenAI"),
             ("anthropic", "Anthropic"),
@@ -266,6 +323,8 @@ class ChatBotManager:
                     return api_type, models
                 soft_errors.append(f"{provider_name}: no models found")
             except Exception as exc:
+                # Soft errors fall through to the next provider; fatal ones
+                # mean the backend is unreachable and probing is over.
                 if ChatBotManager._classify_exception(exc):
                     soft_errors.append(
                         f"{provider_name}: {type(exc).__name__}: {exc}"
@@ -293,11 +352,13 @@ class ChatBotManager:
         pattern = re.compile(model_regex)
         results = []
 
+        # The pattern matches anywhere in the model id — search, not fullmatch.
         for backend in cls._backends.values():
             for model_id, chatbot in backend.models.items():
                 if pattern.search(model_id):
                     results.append((model_id, chatbot))
 
+        # Highest priority first; ties broken alphabetically by model id.
         return sorted(results, key=lambda x: (-x[1].priority, x[0]))
 
     @classmethod
@@ -306,6 +367,9 @@ class ChatBotManager:
 
         Clears current state and recreates all backends from the JSON.
         API types can be auto-detected or explicitly specified in config.
+
+        This is the cold-start path — it clears before building. Use
+        ``reload_from_json`` for live reloads; it swaps atomically instead.
 
         Config format:
             {
@@ -327,7 +391,10 @@ class ChatBotManager:
         for backend_config in json_obj.get("backends", []):
             config = BackendConfig.from_dict(backend_config)
 
-            if config.api_type is not None and config.api_type not in ("openai", "anthropic", "gemini"):
+            # Same rule as reload_from_json: the api_type must resolve in the
+            # provider registry — registered providers are the extensibility
+            # point, hard-coded transports are not.
+            if config.api_type is not None and config.api_type not in cls._providers:
                 raise ValueError(f"Invalid api_type in config: {config.api_type}")
 
             await cls._add_backend(config)
@@ -342,3 +409,168 @@ class ChatBotManager:
         with open(filepath, "r") as f:
             json_obj = json.load(f)
         await cls.load_from_json(json_obj)
+
+    @classmethod
+    async def reload_from_json(cls, json_obj: dict) -> None:
+        """Replace all backends atomically from a parsed configuration object.
+
+        The complete new registry is built into a local dict first; class
+        state is only touched by one final assignment, so concurrent
+        selections always see either the old or the new registry — never a
+        partial one. Any failure (invalid api_type, duplicate name,
+        unreachable backend) aborts the reload and leaves the old registry
+        serving.
+
+        Args:
+            json_obj: Dict with a "backends" key containing backend configs.
+
+        Raises:
+            ValueError: On invalid api_type or duplicate backend names.
+            RuntimeError: If a backend cannot be built.
+        """
+        # Build the complete new registry offline — a failure anywhere in
+        # this loop aborts before any class state is touched.
+        new_backends: Dict[str, BackendInfo] = {}
+        for backend_config in json_obj.get("backends", []):
+            config = BackendConfig.from_dict(backend_config)
+
+            # The api_type must resolve in the provider registry — never
+            # hard-code the built-in transports here; registered providers
+            # are the extensibility point.
+            if config.api_type is not None and config.api_type not in cls._providers:
+                raise ValueError(f"Invalid api_type in config: {config.api_type}")
+            if config.name in new_backends:
+                raise ValueError(f"Duplicate backend name '{config.name}' in configuration")
+
+            new_backends[config.name] = await cls._build_backend(config)
+
+        # Single atomic assignment — the swap is indivisible because no
+        # await separates the old registry from the new one.
+        cls._backends = new_backends
+        _logger.info("[chatbot] backend registry reloaded — %d backend(s)", len(new_backends))
+
+    @classmethod
+    async def enable_auto_reload(cls) -> bool:
+        """Watch the config file and refill the registry whenever it changes.
+
+        Watches the config file's parent directory (so save-style changes are
+        seen regardless of how the editor writes the file) and reloads the
+        registry from the file after changes have settled. Must be awaited
+        from the application's event loop; the callback fires in that loop.
+
+        Returns:
+            True if the watchdog was installed, False when it is already
+            active or the config path is unavailable (no peteos.json).
+        """
+        # One watchdog per manager — a second enable would stack watches.
+        if cls._watchdog is not None:
+            _logger.debug("[chatbot] auto-reload already enabled")
+            return False
+
+        # The config path comes from the ConfigManager — without it there is
+        # nothing to watch (e.g. under test stubs or a missing peteos.json).
+        try:
+            config_path = ConfigManager.resolve_path("{CONFIG}")
+        except KeyError:
+            _logger.warning("[chatbot] CONFIG variable not set — auto-reload not enabled")
+            return False
+
+        # Watch the parent directory, not the file itself: editors that save
+        # by replacing the file swap its inode, which silently detaches an
+        # inode-attached watch. The callback filters for the config filename.
+        cls._watchdog = Watchdog(name="ChatBotManager")
+        cls._config_filename = config_path.name
+        cls._config_path = config_path
+        cls._reload_lock = asyncio.Lock()
+        await cls._watchdog.watch(
+            "peteos.json",
+            config_path.parent,
+            lambda event: cls._on_config_event(event),
+        )
+        _logger.info("[chatbot] auto-reload watching %s", config_path)
+        return True
+
+    @classmethod
+    def disable_auto_reload(cls) -> None:
+        """Remove the config watcher and cancel any pending reload."""
+        # Stopping the watchdog also discards its registrations.
+        if cls._watchdog is not None:
+            cls._watchdog.stop()
+            cls._watchdog = None
+
+        # A pending reload is obsolete — the next enable schedules fresh ones.
+        if cls._pending_reload is not None:
+            cls._pending_reload.cancel()
+            cls._pending_reload = None
+
+        cls._config_filename = None
+        cls._config_path = None
+        cls._reload_lock = None
+
+    @classmethod
+    def _on_config_event(cls, event: Any) -> None:
+        """React to a filesystem event on the config file.
+
+        Runs on the registering loop's thread via call_soon_threadsafe.
+        Ignores events for other files and deletions — the contract is that
+        the config file always exists; every other change schedules a
+        debounced reload.
+
+        Args:
+            event: The watchdog FileSystemEvent.
+        """
+        # The watch covers the whole directory — only the config file itself
+        # counts, sibling files are noise.
+        src_path = getattr(event, "src_path", None)
+        if not isinstance(src_path, str) or os.path.basename(src_path) != cls._config_filename:
+            return
+
+        # Deletions are ignored — the file always exists by contract, and a
+        # disappearing config must never empty the registry.
+        if isinstance(event, (FileDeletedEvent, DirDeletedEvent)):
+            return
+
+        # Debounce: each event resets the timer — one save, one reload.
+        if cls._pending_reload is not None:
+            cls._pending_reload.cancel()
+        cls._pending_reload = asyncio.ensure_future(cls._debounced_reload())
+
+    @classmethod
+    async def _debounced_reload(cls) -> None:
+        """Reload the registry from disk after changes have settled."""
+        try:
+            # Let the event storm pass — the last event schedules this reload.
+            await asyncio.sleep(cls._reload_debounce)
+
+            # Serialize with any in-flight reload — reading and swapping in
+            # one section means the registry converges to the file on disk.
+            if cls._reload_lock is None:
+                cls._reload_lock = asyncio.Lock()
+            async with cls._reload_lock:
+                await cls._reload_from_file(cls._config_path)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            # Every failure keeps the current registry serving — the next
+            # file change retries.
+            _logger.warning(
+                "[chatbot] config reload skipped — %s: %s (keeping current backends)",
+                type(e).__name__, e,
+            )
+
+    @classmethod
+    async def _reload_from_file(cls, config_path: Any) -> None:
+        """Parse the config file and reload the registry, never raising.
+
+        A parse error or a failed backend build logs and keeps the current
+        registry serving; the next file change retries.
+
+        Args:
+            config_path: Path to the configuration file.
+        """
+        # Parse first — a truncated or malformed file aborts before the
+        # registry is touched; reload_from_json's build-then-swap covers
+        # backend-level failures the same way.
+        with open(config_path) as f:
+            json_obj = json.load(f)
+        await cls.reload_from_json(json_obj)
