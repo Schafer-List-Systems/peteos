@@ -21,12 +21,16 @@ from peteos.oap.decorators import agentic_object
 
 @pytest.fixture(autouse=True)
 def _reset_chatbot_manager():
-    """Reset ChatBotManager before each test."""
+    """Reset ChatBotManager before each test and restore it afterwards."""
+    saved_backends = dict(ChatBotManager._backends)
     ChatBotManager.reset()
     for api_type in list(ChatBotManager._providers.keys()):
         if api_type.startswith("test-cr-"):
             ChatBotManager.unregister_provider(api_type)
     yield
+    # Restore the pre-test registry — later test files need the real backends.
+    ChatBotManager._backends.clear()
+    ChatBotManager._backends.update(saved_backends)
 
 
 def _ctx_with_tokens(token_counts: list[int]):

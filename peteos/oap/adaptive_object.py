@@ -133,8 +133,9 @@ class AdaptiveObject(AgenticObject):
         self.__dict__[func_name] = proxy
         self._oap_tool_manager.register_tool(defined_tool)
 
-        # Auto-approve on instance level — propagated to each session via hook.
-        self._oap_auto_approve_tools.append(func_name)
+        # Auto-approve on instance level — propagated to each new runner
+        # via _start_session's copy of the canonical OAP state list.
+        self._oap_json["auto_approve_tools"].append(func_name)
 
     def _try_compile(self, code: str) -> tuple[str, dict]:
         """Compile code, validating exactly one function. Rolls back on failure.
@@ -180,7 +181,7 @@ class AdaptiveObject(AgenticObject):
         del self._oap_define_functions[func_name]
         self._oap_tool_manager._tools.pop(func_name, None)
         self.__dict__.pop(func_name, None)
-        self._oap_auto_approve_tools.remove(func_name)
+        self._oap_json["auto_approve_tools"].remove(func_name)
 
     async def _start_session(self, session: Session) -> Runner:
         runner = await super()._start_session(session)

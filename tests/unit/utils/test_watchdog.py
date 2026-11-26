@@ -188,16 +188,20 @@ class TestWatchdogIntegration:
             lambda e: hit.append(e),
             events={"modified"},
         )
-        # Touch the specific file to trigger a modified event
-        target.touch()
+        # Write to the file — a content change is what emits modified events.
+        # (touch() only updates metadata, which watchdog may not report.)
+        target.write_text("data")
 
         # Yield to the event loop so the watchdog thread delivers the event
         await asyncio.sleep(0.3)
 
         watchdog.stop()
-        assert len(hit) == 1
-        assert isinstance(hit[0], FileModifiedEvent)
-        assert "watched.txt" in hit[0].src_path
+        # A write fires the callback for the file (plus possibly the directory's
+        # own mtime event) — the target file must be among them.
+        assert any(
+            isinstance(e, FileModifiedEvent) and "watched.txt" in e.src_path
+            for e in hit
+        )
 
     @pytest.mark.asyncio
     async def test_callback_fires_on_file_created(self, tmpdir):
@@ -250,12 +254,14 @@ class TestWatchdogIntegration:
             received_loops.append(asyncio.get_running_loop())
 
         await watchdog.watch("t", tmpdir, callback, events={"modified"})
-        target.touch()
+        target.write_text("data")
         await asyncio.sleep(0.3)
 
         watchdog.stop()
-        assert len(received_loops) == 1
-        assert received_loops[0] is running_loop
+        # One write may deliver multiple events — every callback must have
+        # run in the loop that registered the watch.
+        assert received_loops
+        assert all(loop is running_loop for loop in received_loops)
 
     @pytest.mark.asyncio
     async def test_async_callback_runs_in_registering_event_loop(self, tmpdir):
@@ -277,12 +283,12 @@ class TestWatchdogIntegration:
             received_loops.append(asyncio.get_running_loop())
 
         await watchdog.watch("t", tmpdir, callback, events={"modified"})
-        target.touch()
+        target.write_text("data")
         await asyncio.sleep(0.3)
 
         watchdog.stop()
-        assert len(received_loops) == 1
-        assert received_loops[0] is running_loop
+        assert received_loops
+        assert all(loop is running_loop for loop in received_loops)
 
     @pytest.mark.asyncio
     async def test_recursive_watches_subdirectory(self, tmpdir):

@@ -278,28 +278,28 @@ class TestAutoApproveToolsInstanceOwnership:
         obj = SimpleAdaptiveObject()
         tools = [t.name for t in obj._oap_tool_manager.get_tool_list()]
         for t in tools:
-            assert t in obj._oap_auto_approve_tools
+            assert t in obj._oap_json["auto_approve_tools"]
 
     def test_define_function_adds_to_instance_auto_approve(self, obj, runner):
         """define_function adds the new tool to the instance's auto-approve list."""
         code = "def my_math(x: int) -> int:\n    return x * 2"
         obj.define_function(code, "Multiply by 2")
-        assert "my_math" in obj._oap_auto_approve_tools
+        assert "my_math" in obj._oap_json["auto_approve_tools"]
 
     def test_remove_function_removes_from_instance_auto_approve(self, obj, runner):
         """remove_function removes the tool from the instance's auto-approve list."""
         code = "def my_math(x: int) -> int:\n    return x * 2"
         obj.define_function(code, "Multiply by 2")
         obj.remove_function("my_math")
-        assert "my_math" not in obj._oap_auto_approve_tools
+        assert "my_math" not in obj._oap_json["auto_approve_tools"]
 
     def test_different_instances_have_separate_lists(self):
         """Two instances of the same class have independent auto-approve lists."""
         obj1 = SimpleAdaptiveObject()
         obj2 = SimpleAdaptiveObject()
         obj1._define_function("def a(x: int) -> int:\n    return x", "A")
-        assert "a" in obj1._oap_auto_approve_tools
-        assert "a" not in obj2._oap_auto_approve_tools
+        assert "a" in obj1._oap_json["auto_approve_tools"]
+        assert "a" not in obj2._oap_json["auto_approve_tools"]
 
     def test_auto_approve_persists_to_new_runner(self):
         """A tool defined in one session remains auto-approved in a new runner.
@@ -322,12 +322,12 @@ class TestAutoApproveToolsInstanceOwnership:
         )
 
         # Verify it is in instance-level auto-approve list
-        assert "compute" in obj._oap_auto_approve_tools
+        assert "compute" in obj._oap_json["auto_approve_tools"]
 
         # Simulate a new invoke_agent call: _start_session creates a fresh runner
         runner2 = _mock_runner()
         runner2._execution_environment.auto_approve_tools = list(
-            obj._oap_auto_approve_tools
+            obj._oap_json["auto_approve_tools"]
         )
 
         # The new runner must also have the defined tool auto-approved

@@ -30,7 +30,7 @@ class InteractiveShellChannel(Channel):
     Example:
         >>> agent = Agent(role, tool_manager)
         >>> session = await agent.create_session()
-        >>> runner = Runner(agent, session.uuid)
+        >>> runner = Runner(agent, session)
         >>> await runner.start()
         >>> shell = InteractiveShellChannel("shell", runner)
         >>> await shell.start()
@@ -47,15 +47,25 @@ class InteractiveShellChannel(Channel):
             name: Unique identifier for this channel.
             runner: The Runner instance this channel connects to.
         """
-        super().__init__(name, runner)
+        super().__init__(name)
+        self._runner = runner
+        self._running = False
         self._input_task: asyncio.Task | None = None
+        runner.subscribe(self)
 
-    async def send(self, message: Message | str, session_uuid: uuid.UUID | None = None) -> None:
+    def is_running(self) -> bool:
+        """Return True if the channel's input loop is running."""
+        return self._running
+
+    async def on_outgoing(self, event) -> None:
+        """Handle an outgoing event from the runner — no-op for the shell channel."""
+        pass
+
+    async def send(self, message: Message | str) -> None:
         """Send a message to the shell.
 
         Args:
             message: The Message to display, or a plain string.
-            session_uuid: Unused for shell (message is printed regardless).
         """
         if isinstance(message, str):
             print(message)
@@ -122,10 +132,9 @@ class InteractiveShellChannel(Channel):
     async def start(self) -> None:
         """Start the shell channel.
 
-        Starts the background notification consumption loop via super().start()
-        and the input reading loop via asyncio.create_task().
+        Starts the background notification consumption loop and the input
+        reading loop via asyncio.create_task().
         """
-        await super().start()
         self._input_task = asyncio.create_task(self.read_input_loop())
         self._input_task.add_done_callback(self._on_input_task_done)
 

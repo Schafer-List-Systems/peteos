@@ -9,15 +9,57 @@ from peteos.config import ConfigManager
 from peteos.config import _resolve_config_path
 
 
-def _reset_config_state():
-    """Reset singleton state before each test."""
+_pristine: tuple | None = None
+
+
+def _capture_pristine_state() -> tuple:
+    """Capture the post-bootstrap singleton state once, at collection time.
+
+    The snapshot is taken on the first call — after peteos.config's import-time
+    init() has set CONFIG and the chatbot bootstrap has loaded the real
+    backends, but before any test has wiped anything.
+    """
+    global _pristine
+    if _pristine is None:
+        import os
+        from peteos.chatbot import ChatBotManager
+        _pristine = (
+            dict(ConfigManager._variables),
+            ConfigManager._config_file,
+            ConfigManager._config_dir,
+            dict(ChatBotManager._backends),
+            {k: v for k, v in os.environ.items() if k.startswith("PETEOS_")},
+        )
+    return _pristine
+
+
+def _restore_pristine_state():
+    """Restore the post-bootstrap singleton state captured at collection time."""
     import os
+    from peteos.chatbot import ChatBotManager
+    variables, config_file, config_dir, backends, peteos_env = _capture_pristine_state()
+    ConfigManager._variables.clear()
+    ConfigManager._variables.update(variables)
+    ConfigManager._config_file = config_file
+    ConfigManager._config_dir = config_dir
+    ChatBotManager._backends.clear()
+    ChatBotManager._backends.update(backends)
+    # Restore PETEOS_* env vars to their pristine values
+    for k in list(os.environ):
+        if k.startswith("PETEOS_"):
+            del os.environ[k]
+    os.environ.update(peteos_env)
+
+
+def _reset_config_state():
+    """Reset singleton state to empty before each test."""
+    import os
+    from peteos.chatbot import ChatBotManager
+    _capture_pristine_state()
     ConfigManager._config_file = None
     ConfigManager._config_dir = None
     ConfigManager._variables.clear()
-    ConfigManager._on_reloaded_hooks.clear()
-    ConfigManager._file_observer = None
-    ConfigManager._file_observer_thread = None
+    ChatBotManager._backends.clear()
     # Clear PETEOS_* env vars so re-init uses test fixture
     for k in list(os.environ):
         if k.startswith("PETEOS_"):
@@ -31,7 +73,7 @@ class TestConfigVariables:
         _reset_config_state()
 
     def teardown_method(self):
-        _reset_config_state()
+        _restore_pristine_state()
 
     def test_set_variable_basic(self):
         """set_variable stores the key-value pair and returns True."""
@@ -71,7 +113,7 @@ class TestConfigPathResolution:
         _reset_config_state()
 
     def teardown_method(self):
-        _reset_config_state()
+        _restore_pristine_state()
 
     def test_resolve_path_basic(self):
         """A single {VAR} token is replaced with the variable value."""
@@ -294,13 +336,15 @@ class TestConfigFileResolution:
 class TestConfigInit:
     """Tests for ConfigManager.init()."""
 
+    def teardown_method(self):
+        _restore_pristine_state()
+
     def _reset(self):
         """Reset singleton state before each test."""
         import os
         ConfigManager._config_file = None
         ConfigManager._config_dir = None
         ConfigManager._variables.clear()
-        ConfigManager.reset() if hasattr(ConfigManager, "reset") else None
         from peteos.chatbot import ChatBotManager
         ChatBotManager._backends.clear()
         # Clear PETEOS_* env vars so re-init uses test fixture

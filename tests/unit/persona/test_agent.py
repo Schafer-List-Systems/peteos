@@ -8,14 +8,43 @@ from peteos.persona.role import Role
 from peteos.persona.toolmanager import Tool, ToolManager
 
 
+_pristine: tuple | None = None
+
+
+def _capture_pristine_state() -> tuple:
+    """Capture the post-bootstrap ConfigManager state once, at collection time."""
+    global _pristine
+    if _pristine is None:
+        import os
+        _pristine = (
+            dict(ConfigManager._variables),
+            ConfigManager._config_file,
+            ConfigManager._config_dir,
+            {k: v for k, v in os.environ.items() if k.startswith("PETEOS_")},
+        )
+    return _pristine
+
+
+def _restore_pristine_state():
+    """Restore the post-bootstrap ConfigManager state captured at collection time."""
+    import os
+    variables, config_file, config_dir, peteos_env = _capture_pristine_state()
+    ConfigManager._variables.clear()
+    ConfigManager._variables.update(variables)
+    ConfigManager._config_file = config_file
+    ConfigManager._config_dir = config_dir
+    for k in list(os.environ):
+        if k.startswith("PETEOS_"):
+            del os.environ[k]
+    os.environ.update(peteos_env)
+
+
 def _reset_config_state():
     """Reset ConfigManager state for clean test isolation."""
+    _capture_pristine_state()
     ConfigManager._config_file = None
     ConfigManager._config_dir = None
     ConfigManager._variables.clear()
-    ConfigManager._on_reloaded_hooks.clear()
-    ConfigManager._file_observer = None
-    ConfigManager._file_observer_thread = None
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +54,7 @@ def config_for_agent_tests(tmp_path):
     ConfigManager._variables["CONFIG_DIR"] = str(tmp_path / "peteos")
     ConfigManager.set_variable("SESSIONS_DIR", "{CONFIG_DIR}/sessions")
     yield
-    _reset_config_state()
+    _restore_pristine_state()
 
 
 @pytest.fixture
