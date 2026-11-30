@@ -74,6 +74,29 @@ class TestAtomicWriteText:
         assert target.read_text() == '{"old": true}'
         assert not list(tmp_path.glob("*.tmp"))
 
+    def test_caller_provided_tmp_path_is_used(self, tmp_path):
+        """The write goes to the provided tmp and is swapped onto the target."""
+        target = tmp_path / "context.json"
+        provided = tmp_path / "provided.tmp"
+
+        atomic_write_text(target, '{"provided": true}', tmp_path=provided)
+
+        assert target.read_text() == '{"provided": true}'
+        assert not provided.exists()
+
+    def test_caller_provided_tmp_removed_on_failure(self, tmp_path):
+        """A failed swap consumes the provided tmp - the caller owes nothing."""
+        target = tmp_path / "context.json"
+        target.write_text('{"old": true}', encoding="utf-8")
+        provided = tmp_path / "provided.tmp"
+
+        with patch("os.replace", side_effect=OSError("swap failed")):
+            with pytest.raises(OSError):
+                atomic_write_text(target, '{"new": true}', tmp_path=provided)
+
+        assert target.read_text() == '{"old": true}'
+        assert not provided.exists()
+
     def test_flushes_and_fsyncs_before_replace(self, tmp_path):
         """The data is on disk before the swap - flush and fsync run first."""
         target = tmp_path / "context.json"

@@ -12,6 +12,7 @@ from peteos.utils.watchdog import (
     FileCreatedEvent,
     FileDeletedEvent,
     FileModifiedEvent,
+    FileMovedEvent,
     DirCreatedEvent,
 )
 
@@ -202,6 +203,32 @@ class TestWatchdogIntegration:
             isinstance(e, FileModifiedEvent) and "watched.txt" in e.src_path
             for e in hit
         )
+
+    @pytest.mark.asyncio
+    async def test_callback_fires_on_file_moved(self, tmpdir):
+        """Renaming a file within the watched directory fires the moved event
+        with both the source and the destination paths."""
+        hit = []
+        watchdog = Watchdog(name="integration")
+        source = tmpdir / "first.txt"
+        source.touch()
+
+        await watchdog.watch(
+            "t",
+            tmpdir,
+            lambda e: hit.append(e),
+            events={"moved"},
+        )
+        source.rename(tmpdir / "second.txt")
+
+        # Yield to the event loop so the watchdog thread delivers the event
+        await asyncio.sleep(0.3)
+
+        watchdog.stop()
+        moved = [e for e in hit if isinstance(e, FileMovedEvent)]
+        assert len(moved) == 1
+        assert moved[0].src_path == str(source)
+        assert moved[0].dest_path == str(tmpdir / "second.txt")
 
     @pytest.mark.asyncio
     async def test_callback_fires_on_file_created(self, tmpdir):

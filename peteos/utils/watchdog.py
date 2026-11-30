@@ -19,6 +19,7 @@ from watchdog.events import (
     FileCreatedEvent,
     FileDeletedEvent,
     FileModifiedEvent,
+    FileMovedEvent,
     DirCreatedEvent,
     DirDeletedEvent,
     DirModifiedEvent,
@@ -34,6 +35,7 @@ _EVENT_CLASSES = {
     "created": (FileCreatedEvent, DirCreatedEvent),
     "modified": (FileModifiedEvent, DirModifiedEvent),
     "deleted": (FileDeletedEvent, DirDeletedEvent),
+    "moved": (FileMovedEvent,),
 }
 
 
