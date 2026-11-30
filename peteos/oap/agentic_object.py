@@ -95,7 +95,7 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
         except FileNotFoundError:
             _logger.warning(
                 "AgenticObject[%s]: session %s not found, skipping thread %s",
-                obj.__class__.__name__,
+                obj._oap_json["name"],
                 session_uuid,
                 persistent_id,
             )
@@ -110,15 +110,27 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
         obj._oap_session_store[session_uuid] = session
         _logger.debug(
             "AgenticObject[%s]: restored session %s for thread %s",
-            obj.__class__.__name__,
+            obj._oap_json["name"],
             session_uuid,
             persistent_id,
         )
 
     # Pre-warm a runner for each restored persistent thread so the object is
-    # immediately usable after restore
-    for persistent_id in obj._oap_json["thread_store"]:
-        await obj.start_runner(persistent_id)
+    # immediately usable after restore. A thread that cannot be restored is
+    # logged with object, thread, and session — one broken thread must not
+    # abort the restore chain for the whole object.
+    for persistent_id, session_uuid in obj._oap_json["thread_store"].items():
+        try:
+            await obj.start_runner(persistent_id)
+        except Exception as e:
+            _logger.error(
+                "AgenticObject[%s]: failed to restore thread %s "
+                "(session %s): %s",
+                obj._oap_json["name"],
+                persistent_id,
+                session_uuid,
+                e,
+            )
 
 
 def _find_outer_binding(name: str, policy_func: Callable) -> Any:
