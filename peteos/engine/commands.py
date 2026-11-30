@@ -66,7 +66,7 @@ class ModelsCommand(RunnerCommand):
                 f"priority: {chatbot.priority})"
             )
 
-        # The session whitelist is authoritative — show it next to the offer.
+        # The session whitelist is authoritative - show it next to the offer.
         priorities = runner.session.model_priorities
         if priorities:
             lines.append("Session model priorities:")
@@ -92,7 +92,7 @@ class HelpCommand(RunnerCommand):
         """Assemble the command listing from the runner's registry."""
         lines = ["Available commands:"]
         for command in sorted(runner._commands.values(), key=lambda cmd: cmd.name):
-            lines.append(f"  /{command.name} — {command.help}")
+            lines.append(f"  /{command.name} - {command.help}")
         return CommandResult(output="\n".join(lines))
 
 
@@ -108,27 +108,27 @@ class ModelCommand(RunnerCommand):
             return CommandResult(output="Usage: /model MODEL PRIORITY")
         model, raw_priority = args
 
-        # The priority is an integer — a malformed one aborts the command
+        # The priority is an integer - a malformed one aborts the command
         # before anything is mutated.
         try:
             priority = int(raw_priority)
         except ValueError:
             return CommandResult(
-                output=f"Invalid priority: {raw_priority!r} — expected an integer"
+                output=f"Invalid priority: {raw_priority!r} - expected an integer"
             )
 
-        # The session whitelist is authoritative — an entry here overrides
+        # The session whitelist is authoritative - an entry here overrides
         # object, class, and global levels.
         previous = runner._chatbot
         priorities = runner.session.model_priorities or {}
         priorities[model] = priority
         runner.session.model_priorities = priorities
 
-        # Persist the wish — it survives restarts and restores.
+        # Persist the wish - it survives restarts and restores.
         if runner.session._autosave:
             runner.session.save()
 
-        # Re-resolve through the hook point — the ladder reads the updated
+        # Re-resolve through the hook point - the ladder reads the updated
         # priorities and the runner switches when the selection changed.
         chatbot = await runner.switch_chatbot()
 
@@ -138,7 +138,7 @@ class ModelCommand(RunnerCommand):
         if not any(re.search(model, model_id) for model_id, _ in ChatBotManager.list_available()):
             output += f" Note: {model!r} is not currently offered by any backend."
 
-        # The notice fans out to every channel only when the model changed —
+        # The notice fans out to every channel only when the model changed -
         # a priority on an already-active model is caller-scoped feedback.
         if previous is not chatbot:
             broadcast = f"Session model switched to {chatbot._config.model}."

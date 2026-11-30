@@ -34,7 +34,7 @@ def _mock_provider_and_state():
         ChatBotManager._pending_reload,
         ChatBotManager._reload_lock,
     )
-    # Registered after the snapshot — teardown removes anything the test added.
+    # Registered after the snapshot - teardown removes anything the test added.
     ChatBotManager.register_provider("mock", SimpleMockBackendProvider([]))
     yield
     # Cancel a pending debounced reload before restoring the old references.
@@ -105,7 +105,7 @@ class TestReloadFromJson:
         await ChatBotManager.reload_from_json({"backends": [_config_entry("b1")]})
         old = ChatBotManager._backends["b1"]
 
-        # Unknown api_type fails the build — the old registry must survive.
+        # Unknown api_type fails the build - the old registry must survive.
         with pytest.raises(ValueError):
             await ChatBotManager.reload_from_json({"backends": [
                 {"name": "b2", "api_type": "does-not-exist", "url": "mock://"},
@@ -116,7 +116,7 @@ class TestReloadFromJson:
     async def test_reload_duplicate_name_keeps_old_registry(self):
         await ChatBotManager.reload_from_json({"backends": [_config_entry("b1")]})
 
-        # The duplicate is detected mid-build — the swap never happens.
+        # The duplicate is detected mid-build - the swap never happens.
         with pytest.raises(ValueError):
             await ChatBotManager.reload_from_json({
                 "backends": [_config_entry("b2"), _config_entry("b2")],
@@ -179,7 +179,7 @@ class TestAutoReload:
         ConfigManager._variables["CONFIG"] = str(config)
         await ChatBotManager.enable_auto_reload()
 
-        # Prime the registry with one change — enable only watches.
+        # Prime the registry with one change - enable only watches.
         config.write_text(json.dumps({"backends": [_config_entry("loaded")]}))
         await asyncio.sleep(1.5)
         assert set(ChatBotManager._backends) == {"loaded"}
@@ -222,12 +222,12 @@ class TestAutoReload:
         ConfigManager._variables["CONFIG"] = str(config)
         await ChatBotManager.enable_auto_reload()
 
-        # Prime the registry with one change — enable only watches.
+        # Prime the registry with one change - enable only watches.
         config.write_text(json.dumps({"backends": [_config_entry("b2")]}))
         await asyncio.sleep(1.5)
         assert set(ChatBotManager._backends) == {"b2"}
 
-        # An invalid file is skipped — the last good registry keeps serving.
+        # An invalid file is skipped - the last good registry keeps serving.
         config.write_text("{not valid json")
         await asyncio.sleep(1.5)
 

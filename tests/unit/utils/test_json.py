@@ -1,4 +1,4 @@
-"""Tests for the peteos JSON module wrapper — strict-first, tolerant fallback.
+"""Tests for the peteos JSON module wrapper - strict-first, tolerant fallback.
 
 The contract: valid strict JSON parses with the stdlib C parser and never
 touches the tolerant backend; JSON5 extensions fall back to the tolerant
@@ -69,7 +69,7 @@ class TestLoadsErrorInterface:
             peteos_json.loads(sample)
 
     def test_non_string_int_propagates_typeerror(self):
-        """Non-string input is a caller error — the TypeError propagates.
+        """Non-string input is a caller error - the TypeError propagates.
 
         Both backends raise TypeError for an int, so the fallback chain
         lets it through unchanged.
@@ -78,7 +78,7 @@ class TestLoadsErrorInterface:
             peteos_json.loads(123)
 
     def test_none_surfaces_jsondecodererror_via_fallback(self):
-        """None: strict raises TypeError, json5 raises ValueError — the
+        """None: strict raises TypeError, json5 raises ValueError - the
         wrapper surfaces the latter as json.JSONDecodeError.
 
         Pins the current backend inconsistency for wrong input types.
@@ -101,7 +101,7 @@ class TestLoad:
         assert peteos_json.load(io.StringIO("{a: 1}")) == {"a": 1}
 
     def test_load_reads_stream_exactly_once(self):
-        """The stream is read once — the fallback works on the held data."""
+        """The stream is read once - the fallback works on the held data."""
 
         class _CountingStream(io.StringIO):
             read_count = 0

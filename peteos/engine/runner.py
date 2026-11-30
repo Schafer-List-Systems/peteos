@@ -1,4 +1,4 @@
-"""Runner — active loop with message queue, approvals, and the REPL reasoning loop."""
+"""Runner - active loop with message queue, approvals, and the REPL reasoning loop."""
 
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ class Runner(ActiveClass):
         # lifetime. Without one, the chatbot resolves lazily on first send.
         self._chatbot: ChatBot | None = chatbot
 
-        # Slash-command registry — built-ins registered here; upper layers
+        # Slash-command registry - built-ins registered here; upper layers
         # may register additional commands for their channels.
         self._commands: dict[str, RunnerCommand] = {}
         for command in (HelpCommand(), ModelsCommand(), ModelCommand()):
@@ -229,7 +229,7 @@ class Runner(ActiveClass):
 
         The hooks receive the runner and return a ChatBot or None. The first
         hook returning a ChatBot wins. Registered hooks that all return None
-        are a hard stop — the hook spoke, and the default strategy is not a
+        are a hard stop - the hook spoke, and the default strategy is not a
         fallback. Without registered hooks the default strategy applies.
         """
         callbacks = self.hooks.get("select_chatbot")
@@ -261,10 +261,10 @@ class Runner(ActiveClass):
         if chatbot is None:
             if self._chatbot is None:
                 raise RuntimeError(
-                    "No chatbot available — the select_chatbot hook resolved nothing"
+                    "No chatbot available - the select_chatbot hook resolved nothing"
                 )
             _logger.warning(
-                "[runner] switch_chatbot: resolution returned nothing — "
+                "[runner] switch_chatbot: resolution returned nothing - "
                 "keeping the current chatbot"
             )
             return self._chatbot
@@ -319,7 +319,7 @@ class Runner(ActiveClass):
 
         result = await command.execute(self, args)
 
-        # Route the result by audience — output returns to the calling
+        # Route the result by audience - output returns to the calling
         # channel, a broadcast fans out to every attached channel, and a
         # message is queued for the model to reason about.
         if result.broadcast is not None:
@@ -343,7 +343,7 @@ class Runner(ActiveClass):
         is not running within a Runner).
         """
         # Compute the contract frame signature from the live method so it stays
-        # accurate across installations — not a hardcoded string.
+        # accurate across installations - not a hardcoded string.
         frame_sig = (cls.run.__code__.co_filename, "run")
 
         # Walk the call stack backwards, looking for the contract frame.
@@ -353,12 +353,12 @@ class Runner(ActiveClass):
                 frame.f_code.co_filename == frame_sig[0]
                 and frame.f_code.co_name == frame_sig[1]
             ):
-                # Contract frame found — return the live Context binding.
+                # Contract frame found - return the live Context binding.
                 ctx = frame.f_locals.get("Context")
                 if ctx is not None:
                     return ctx
 
-        # No contract frame on the stack — not called from within Runner.run().
+        # No contract frame on the stack - not called from within Runner.run().
         return None
 
     @classmethod
@@ -374,7 +374,7 @@ class Runner(ActiveClass):
         was invoked programmatically outside any runner.
         """
         # Compute the contract frame signature from the live method so it stays
-        # accurate across installations — not a hardcoded string.
+        # accurate across installations - not a hardcoded string.
         frame_sig = (cls.run.__code__.co_filename, "run")
 
         # Derive the machinery boundary from the live module file -- two levels
@@ -397,7 +397,7 @@ class Runner(ActiveClass):
                         return False
                 return True
 
-        # No contract frame on the stack — not called from within Runner.run().
+        # No contract frame on the stack - not called from within Runner.run().
         return False
 
     # ------------------------------------------------------------------ #
@@ -482,10 +482,10 @@ class Runner(ActiveClass):
         If floating_anchor is provided, the anchor is removed first if it
         exists, the message is appended at the messages anchor, and the
         floating anchor is registered at the position where the message
-        landed — independent of any floating messages after the anchor.
+        landed - independent of any floating messages after the anchor.
         """
         # Fire before_message_append hooks with a completely untouched session.
-        # Callbacks can inspect session, context, and message — and optionally
+        # Callbacks can inspect session, context, and message - and optionally
         # fork or compact the active context before any state is touched.
         await self._call_before_message_append(self._session, message)
 
@@ -497,7 +497,7 @@ class Runner(ActiveClass):
             context.remove_anchor(floating_anchor)
 
         # We capture the current end-of-messages position before the insert,
-        # then append at the messages anchor — the message lands at messages_idx.
+        # then append at the messages anchor - the message lands at messages_idx.
         messages_idx = context.get_anchor_msg_index("messages")
 
         # Append the message to the context at the messages anchor.
@@ -585,7 +585,7 @@ class Runner(ActiveClass):
         await self.call_hooks("before_notification_publish", self, message)
 
     # ------------------------------------------------------------------ #
-    # step() — the core reasoning iteration
+    # step() - the core reasoning iteration
     # ------------------------------------------------------------------ #
 
     async def step(self) -> tuple[ExecStatus, Message | None]:
@@ -661,7 +661,7 @@ class Runner(ActiveClass):
         in-memory EE state to the already-persisted message: it creates the tool
         call group, registers the calls, and appends the result placeholder.
 
-        Idempotent — if the group for this message already exists (e.g. on restore),
+        Idempotent - if the group for this message already exists (e.g. on restore),
         this is a no-op and returns True.
 
         Returns True when a group exists (created or pre-existing), False if the
@@ -727,22 +727,22 @@ class Runner(ActiveClass):
         the ChatBotResponse for downstream processing only.
 
         The chatbot resolves lazily on first send and is snapshotted for the
-        whole cycle — a concurrent switch cannot split the cycle across two
+        whole cycle - a concurrent switch cannot split the cycle across two
         chatbots.
 
         Returns:
-            A (ChatBotResponse, ChatBot) tuple — the response and the
+            A (ChatBotResponse, ChatBot) tuple - the response and the
             chatbot snapshot that produced it.
         """
         # The chatbot resolves lazily on first send and is snapshotted for
-        # the whole cycle — a concurrent switch cannot split the cycle
+        # the whole cycle - a concurrent switch cannot split the cycle
         # across two chatbots.
         chatbot = self._chatbot
         if chatbot is None:
             chatbot = await self._resolve_chatbot()
             if chatbot is None:
                 raise RuntimeError(
-                    "No chatbot available — the select_chatbot hook resolved nothing"
+                    "No chatbot available - the select_chatbot hook resolved nothing"
                 )
             self._chatbot = chatbot
 
@@ -767,16 +767,16 @@ class Runner(ActiveClass):
             async for _ in response:
                 pass
         except ContextOverflowError:
-            # A confirmed context overflow — the context exhaustion handler runs to reduce
+            # A confirmed context overflow - the context exhaustion handler runs to reduce
             # the context before retrying so the next attempt has a better chance.
             _logger.debug(
-                "[runner] _send_to_chatbot: ContextOverflowError — invoking truncation handler",
+                "[runner] _send_to_chatbot: ContextOverflowError - invoking truncation handler",
             )
             if not await self._handle_context_exhaustion(chatbot):
                 raise
 
             # Truncation handler reduced the context. Retry with the updated
-            # active_context and no hooks — the overflow is already confirmed.
+            # active_context and no hooks - the overflow is already confirmed.
             _logger.debug(
                 "[runner] _send_to_chatbot: Retrying with reduced context (no hooks)",
             )
@@ -786,7 +786,7 @@ class Runner(ActiveClass):
                 pass
 
         # Stamp each content part with the backend and model of origin.
-        # Error responses carry no message — step() handles them as CRITICAL.
+        # Error responses carry no message - step() handles them as CRITICAL.
         if response.message is not None:
             origin = f"{chatbot._config.name}:{chatbot._config.model}"
             for part in response.message.content:
@@ -797,7 +797,7 @@ class Runner(ActiveClass):
 
         # Debug output
         _logger.debug(
-            "[runner] step(): Chatbot response — has_text=%s, content_parts=%d, message_id=%s",
+            "[runner] step(): Chatbot response - has_text=%s, content_parts=%d, message_id=%s",
             response.has_text_part,
             len(response.message.content) if response.message else 0,
             response.message.id if response.message else None,
@@ -855,7 +855,7 @@ class Runner(ActiveClass):
 
         # Truncation can only corrupt the last part.
         # Drop it if it's a tool_use (dangerous) or text (corrupted message).
-        # Keep thinking blocks — they represent complete reasoning.
+        # Keep thinking blocks - they represent complete reasoning.
         parts = response.message.content
         content_parts = list(parts)
         truncated_content_part = None
@@ -927,7 +927,7 @@ class Runner(ActiveClass):
                 failed_size,
             )
 
-        # Strip thinking blocks — they are compressible without losing content.
+        # Strip thinking blocks - they are compressible without losing content.
         reduced = self._session.active_context.strip_thinking()
         reduced_size = reduced.total_token_count()
         _logger.debug(
@@ -967,7 +967,7 @@ class Runner(ActiveClass):
         return True
 
     # ------------------------------------------------------------------ #
-    # Tool group processing — called from run loop
+    # Tool group processing - called from run loop
     # ------------------------------------------------------------------ #
 
     async def _handle_tool_group(self) -> bool:
@@ -975,7 +975,7 @@ class Runner(ActiveClass):
 
         Returns True if the foreground group is done and the result message
         was appended to the context. In that case the caller should not
-        continue — it should fall through to step().
+        continue - it should fall through to step().
 
         Returns False if the group is still pending (waiting for approval).
         In that case the caller should continue.
@@ -1001,7 +1001,7 @@ class Runner(ActiveClass):
                 foreground.records.insert(0, record)
                 break
 
-            # Skip and halt on denied records — no point retrying.
+            # Skip and halt on denied records - no point retrying.
             if record.tool_call.approval_status == ToolApprovalStatus.DENIED:
                 _logger.debug("[runner] Tool call %s denied, skipping execution", tool_name)
                 break
@@ -1018,7 +1018,7 @@ class Runner(ActiveClass):
             await self._notify_channels(ToolExecutionEvent(tool_result=record.tool_result))
             await self.call_hooks("after_tool_execution", self, tool_call, result_str, success)
 
-            # Halt on execution failure — deny remaining and stop processing this group.
+            # Halt on execution failure - deny remaining and stop processing this group.
             if not success:
                 foreground.deny_all_remaining(f"Tool '{tool_name}' execution failed")
                 _logger.debug("[runner] Tool %s failed", tool_name)
@@ -1026,7 +1026,7 @@ class Runner(ActiveClass):
 
             _logger.debug("Tool %s returned: %s", tool_name, result_str)
 
-        # Group is exhausted — close it, clean up, and return whether a real result was produced.
+        # Group is exhausted - close it, clean up, and return whether a real result was produced.
         if foreground.is_done():
             # We close the foreground group and remove it from the EE.
             self._execution_environment.close_foreground_group()
@@ -1041,7 +1041,7 @@ class Runner(ActiveClass):
             # We return whether a real result was produced by this group.
             return foreground.any_real_result
 
-        # No reviewed calls remain — log the head of the pending queue for debugging.
+        # No reviewed calls remain - log the head of the pending queue for debugging.
         if foreground.records:
             first = foreground.records[0]
             args_preview = first.tool_call.arguments[:200] if first.tool_call.arguments else ""
@@ -1053,7 +1053,7 @@ class Runner(ActiveClass):
                 first.tool_call.name, first.tool_call.call_id, args_preview,
             )
 
-        # Group still has pending/queued records — step() should continue waiting.
+        # Group still has pending/queued records - step() should continue waiting.
         return False
 
     # ------------------------------------------------------------------ #
@@ -1082,18 +1082,18 @@ class Runner(ActiveClass):
                 if not have_new_message and not self.has_event() and (not foreground or not foreground.has_reviewed()):
                     waiting_due_to_pending = foreground is not None and foreground.has_pending()
                     if not waiting_due_to_pending:
-                        # Nothing to do — sleeping, can be interrupted by an incoming event.
+                        # Nothing to do - sleeping, can be interrupted by an incoming event.
                         await self._set_activity(ActivityState.SLEEPING)
                         self._idle.set()
                     else:
-                        # Blocked on external approval — waiting for the approval event.
+                        # Blocked on external approval - waiting for the approval event.
                         await self._set_activity(ActivityState.WAITING)
                     if not await self._wait_for_event() or not self.is_running():
                         continue
                     if not waiting_due_to_pending:
                         self._idle.clear()
 
-                # Announce active work — we are running this iteration.
+                # Announce active work - we are running this iteration.
                 await self._set_activity(ActivityState.RUNNING)
 
                 # drain event queue

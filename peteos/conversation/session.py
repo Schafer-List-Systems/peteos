@@ -3,7 +3,7 @@ import hashlib
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
-from peteos.utils import json
+from peteos.utils import atomic_write_text, json
 
 
 class SessionState:
@@ -100,7 +100,7 @@ class Session:
             "uuid",
             f"{datetime.date.today().strftime('%Y%m%d')}-{uuid.uuid4()}",
         )
-        # Session owns its directory — create it immediately
+        # Session owns its directory - create it immediately
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self._json_dict.setdefault("active_context_id", None)
         self._json_dict.setdefault("auto_approve_tools", [])
@@ -135,7 +135,7 @@ class Session:
     def _materialize_hooks(self) -> dict[str, str]:
         """Materialize all hooks and return a map from hook ID to content hash.
 
-        Side effect: populates the active context's content_map with hash →
+        Side effect: populates the active context's content_map with hash ->
         content_text so messages can resolve hook outputs during materialize().
         """
         hook_to_hash: dict[str, str] = {}
@@ -264,7 +264,7 @@ class Session:
     def model_priorities(self) -> dict[str, int] | None:
         """Return the session's chatbot selection whitelist, or None.
 
-        Maps regex patterns to priorities — a constraint and ordering over
+        Maps regex patterns to priorities - a constraint and ordering over
         the models the backend registry offers. None means the session does
         not constrain selection and the next level in the resolution ladder
         applies.
@@ -335,8 +335,7 @@ class Session:
         """Save the session and its active context to disk."""
         session_path = self.session_dir / "session.json"
         session_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(session_path, "w", encoding="utf-8") as f:
-            json.dump(self._json_dict, f, indent=2)
+        atomic_write_text(session_path, json.dumps(self._json_dict, indent=2))
         _logger.debug("Saved session.json to %s", session_path)
 
         self.save_active_context()

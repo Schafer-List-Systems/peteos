@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .message import Message
 from peteos.utils import get_logger, json
+from peteos.utils.atomic import atomic_write_text
 from peteos.utils.sanitizer import sanitize_encoding
 
 from .system_prompt_message import SystemPromptMessage
@@ -106,8 +107,14 @@ class Context:
         """Load a context from a file."""
         # The file is read as a string and parsed as JSON — the raw dict
         # may contain lone surrogates that corrupt downstream serialization.
+        # A corrupt file must name itself: the restore caller reports the
+        # error and the operator quarantines the file it names.
         with open(path, "r", encoding="utf-8") as f:
-            json_dict = json.load(f)
+            try:
+                json_dict = json.load(f)
+            except ValueError as e:
+                _logger.error("[context] load: %s is corrupt: %s", path, e)
+                raise ValueError(f"corrupt context file {path!r}: {e}") from e
 
         # Sanitize in-place: walks all strings in the dict and repairs lone
         # surrogates. Returns the total count of repaired fields.
@@ -135,7 +142,9 @@ class Context:
     def save(self, session_dir: str | Path) -> None:
         """Save the context to a JSON file in the session directory.
 
-        The file is named ``{context_id}.json``.
+        The file is named ``{context_id}.json``. The write is atomic: the
+        JSON is serialized in memory and swapped into place, so a crash
+        mid-write leaves the previous context intact.
 
         Args:
             session_dir: Path to the session directory on disk.
@@ -144,23 +153,22 @@ class Context:
         path = Path(session_dir) / f"{self.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Open the file for writing — the file handle is the target for JSON.dump.
-        with open(path, "w", encoding="utf-8") as f:
-            # Attempt to write with ensure_ascii=True first — this catches lone
-            # surrogates early and lets the JSON be saved in strict ASCII form.
-            try:
-                json.dump(self._json_dict, f, indent=2, ensure_ascii=True)
+        # Serialize in memory first — the ASCII attempt escapes lone
+        # surrogates, and the non-ASCII fallback saves the session even when
+        # the data contains bad Unicode.
+        try:
+            text = json.dumps(self._json_dict, indent=2, ensure_ascii=True)
+        except UnicodeEncodeError:
+            _logger.warning(
+                "[context] save: lone surrogate detected in context %s — "
+                "saving with ensure_ascii=False",
+                self.id,
+            )
+            text = json.dumps(self._json_dict, indent=2, ensure_ascii=False)
 
-            # Lone surrogates raise UnicodeEncodeError here — the context is
-            # still persisted (with ensure_ascii=False as fallback) so the
-            # session is not lost even when the data contains bad Unicode.
-            except UnicodeEncodeError:
-                _logger.warning(
-                    "[context] save: lone surrogate detected in context %s — "
-                    "saving with ensure_ascii=False",
-                    self.id,
-                )
-                json.dump(self._json_dict, f, indent=2, ensure_ascii=False)
+        # Swap the complete file into place — a crash mid-write cannot leave
+        # a truncated context behind.
+        atomic_write_text(path, text)
         _logger.debug("Saved context %s to %s", self.id, path)
 
     def total_token_count(self, encoding: str = "cl100k_base") -> int:

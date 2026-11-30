@@ -56,7 +56,7 @@ class TestDispatch:
         agent = _make_mock_agent(session)
         runner = Runner(agent=agent, session=session, chatbot=_make_mock_chatbot())
 
-        # The command reads the offer from the real manager class — patch it
+        # The command reads the offer from the real manager class - patch it
         # there, not on the runner-module reference the fixture mocks.
         offer = [("m1", _make_mock_chatbot()), ("m2", _make_mock_chatbot())]
         with patch("peteos.chatbot.manager.ChatBotManager.list_available", return_value=offer):
@@ -151,7 +151,7 @@ class TestHelpCommand:
         assert "Available commands:" in output
         assert "/help" in output
         assert "/models" in output
-        assert "/model — Set a session model priority: /model MODEL PRIORITY" in output
+        assert "/model - Set a session model priority: /model MODEL PRIORITY" in output
 
     async def test_help_includes_custom_registered_commands(self, chatbot_manager_mock):
         """Commands registered by upper layers appear in the listing."""
@@ -169,4 +169,4 @@ class TestHelpCommand:
         runner.register_command(CustomCommand())
         output = await runner.dispatch_command("/help")
 
-        assert "/custom — Does something custom." in output
+        assert "/custom - Does something custom." in output

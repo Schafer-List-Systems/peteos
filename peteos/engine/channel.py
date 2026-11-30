@@ -1,4 +1,4 @@
-"""Channel — abstract base class for connecting runners to users."""
+"""Channel - abstract base class for connecting runners to users."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class Channel(ABC):
 
     @property
     def tags(self) -> list[str]:
-        """Return the channel's tag list. The returned list IS the stored list — mutations write back."""
+        """Return the channel's tag list. The returned list IS the stored list - mutations write back."""
         return self._tags
 
     async def attach(self, runner: "Runner", greeting: str | None = None) -> None:
@@ -74,7 +74,7 @@ class Channel(ABC):
         Lines starting with a slash are control-plane: they never become
         conversation messages. The runner parses and executes the command;
         the response text is returned for the channel to display. Routing
-        by audience — broadcast to all channels, messages for the model —
+        by audience - broadcast to all channels, messages for the model -
         happens inside the runner.
 
         Args:
@@ -161,13 +161,13 @@ class Channel(ABC):
         pass
 
     async def _notify(self, event: MessageEvent | ActivityEvent | ApprovalEvent | ToolExecutionEvent) -> None:
-        """Internal notification handler — called by the runner.
+        """Internal notification handler - called by the runner.
 
         For MessageEvent: applies role and content-type filters before delivery.
         For domain events: delivered directly to on_outgoing without filtering.
         For unknown types: raises TypeError.
 
-        Do not call directly — use runner._notify_channels(event) instead.
+        Do not call directly - use runner._notify_channels(event) instead.
         """
         if isinstance(event, MessageEvent):
             message = event.message
@@ -192,7 +192,7 @@ class Channel(ABC):
         """Enqueue a message into the runner from an external source.
 
         Called by the channel implementer when an external event arrives
-        (e.g. a webhook from Nextcloud) — injects the message into the
+        (e.g. a webhook from Nextcloud) - injects the message into the
         runner's processing queue.
 
         Args:

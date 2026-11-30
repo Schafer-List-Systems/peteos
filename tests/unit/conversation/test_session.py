@@ -305,26 +305,35 @@ class TestSessionMaterialize:
 class TestSessionSaveLoad:
     """Tests for Session.save() and Session.load()."""
 
-    def test_save_creates_session_file(self):
-        with patch("pathlib.Path.mkdir"):
-            with patch("builtins.open", MagicMock()):
-                session = Session.create(system_prompt_message=SystemPromptMessage.create("hello"))
-                session.save()
-                # Should not crash
+    def test_save_creates_session_file(self, _session_dir, tmp_path):
+        """Save writes session.json atomically into the session directory."""
+        session = Session.create(system_prompt_message=SystemPromptMessage.create("hello"))
 
-    def test_save_creates_context_file(self):
-        with patch("pathlib.Path.mkdir"):
-            with patch("builtins.open", MagicMock()):
-                session = Session.create()
-                session.save()
-                # Should not crash
+        session.save()
 
-    def test_save_includes_auto_approve_tools(self):
+        assert (tmp_path / "sessions" / session.uuid / "session.json").exists()
+
+    def test_save_creates_context_file(self, _session_dir, tmp_path):
+        """Save also persists the active context next to the session file."""
+        session = Session.create()
+
+        session.save()
+
+        context_path = (
+            tmp_path / "sessions" / session.uuid / f"{session.active_context.id}.json"
+        )
+        assert context_path.exists()
+
+    def test_save_includes_auto_approve_tools(self, _session_dir, tmp_path):
+        """The auto-approve list is persisted inside the session file."""
         session = Session.create()
         session._json_dict["auto_approve_tools"] = ["tool_a", "tool_b"]
-        with patch("pathlib.Path.mkdir"):
-            with patch("builtins.open", MagicMock()):
-                session.save()
+
+        session.save()
+
+        session_file = tmp_path / "sessions" / session.uuid / "session.json"
+        persisted = json.loads(session_file.read_text(encoding="utf-8"))
+        assert persisted["auto_approve_tools"] == ["tool_a", "tool_b"]
 
     def test_load_missing_file_raises(self):
         with pytest.raises(FileNotFoundError, match="session.json not found"):

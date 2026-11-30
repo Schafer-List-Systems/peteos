@@ -29,7 +29,7 @@ from peteos.persona.agent import Agent
 from peteos.persona.role import Role
 from peteos.persona.toolmanager import Tool, ToolManager
 from peteos.sandbox import SandboxBuilder
-from peteos.utils import get_logger, json
+from peteos.utils import atomic_write_text, get_logger, json
 from peteos.utils._schema import format_schema_for_prompt, get_schema_description, relaxed_parse_data
 
 
@@ -55,15 +55,14 @@ def _class_info(cls) -> dict[str, str]:
 def _persist_oap_json(obj: "AgenticObject") -> None:
     """Persist the OAP state dictionary to disk (thread_store, auto_approve_tools).
 
-    Writes the dictionary to instance_dir/agentic_object.json. Idempotent —
+    Writes the dictionary to instance_dir/agentic_object.json. Idempotent -
     overwrites the file on every significant state change.
     """
     if not obj._oap_json["persistent"]:
         return
     json_path = obj.instance_dir / "agentic_object.json"
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(json_path, "w") as f:
-        json.dump(obj._oap_json, f, indent=2)
+    atomic_write_text(json_path, json.dumps(obj._oap_json, indent=2))
 
 
 async def _restore_agentic_object(obj: "AgenticObject") -> None:
@@ -72,7 +71,7 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
     Loads agentic_object.json and updates _oap_json, then loads each
     Session from {SESSIONS_DIR}/<uuid>/session.json, sets it inactive
     (no mid-call stack to resume), and stores it in _oap_session_store.
-    Runner store is left empty — runners are created fresh on invoke_agent, then pre-warmed on restore.
+    Runner store is left empty - runners are created fresh on invoke_agent, then pre-warmed on restore.
     """
     from peteos.conversation import Session
 
@@ -81,7 +80,7 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
     if not json_path.exists():
         return
 
-    # Restore the OAP state dictionary from disk — thread_store is included
+    # Restore the OAP state dictionary from disk - thread_store is included
     with open(json_path) as f:
         loaded = json.load(f)
     obj._oap_json.update(loaded)
@@ -92,7 +91,7 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
         # Attempt to load the session from its on-disk location
         try:
             session = Session.load(session_uuid)
-        # Session not on disk — log and skip this thread
+        # Session not on disk - log and skip this thread
         except FileNotFoundError:
             _logger.warning(
                 "AgenticObject[%s]: session %s not found, skipping thread %s",
@@ -102,7 +101,7 @@ async def _restore_agentic_object(obj: "AgenticObject") -> None:
             )
             continue
 
-        # Deactivate — no mid-call stack to resume on restart
+        # Deactivate - no mid-call stack to resume on restart
         session.is_active = False
 
         # We restore the persona hooks so the session is fully functional again.
@@ -129,7 +128,7 @@ def _find_outer_binding(name: str, policy_func: Callable) -> Any:
     (e.g. 'self' or a local constant). Walks the policy's original __closure__
     to find what the variable was bound to when the policy was captured.
     """
-    # No closure means no outer bindings at all — nothing to look up
+    # No closure means no outer bindings at all - nothing to look up
     if not hasattr(policy_func, "__closure__") or not policy_func.__closure__:
         return None
     # Build name -> live_value mapping from the policy's closure cells
@@ -143,7 +142,7 @@ def _find_outer_binding(name: str, policy_func: Callable) -> Any:
 def _make_cell(value: Any) -> Any:
     """Create a closure cell holding value (Python 3.10+ compatible)."""
     # Capture value in a trivial lambda, then steal its pre-built cell.
-    # No types.CellType needed — avoids the 3.12+ only API.
+    # No types.CellType needed - avoids the 3.12+ only API.
     return (lambda _: value).__closure__[0]
 
 
@@ -178,17 +177,17 @@ async def _tool_policy_dispatcher(agent, ctx: dict) -> bool | tuple[bool, str] |
 
     Looks up ctx["tool_name"] in agent._oap_tool_policies and evaluates each
     policy in order, short-circuiting on the first DENIED vote. Supports
-    async policies — awaitable results are resolved before evaluating the vote.
+    async policies - awaitable results are resolved before evaluating the vote.
     A policy may return False (deny), a string (deny with reason), or True (approve).
     Returns True/False/None (merged by the outer hook chain) or None if no
     policies are registered (IGNORED).
     """
-    # No tool name means no policy can apply — this hook declines
+    # No tool name means no policy can apply - this hook declines
     tool_name = ctx.get("tool_name")
     if not tool_name:
         return None
 
-    # No policy registered for this tool — IGNORED, outer chain decides
+    # No policy registered for this tool - IGNORED, outer chain decides
     tool_policies = agent._oap_tool_policies.get(tool_name)
     if not tool_policies:
         return None
@@ -226,7 +225,7 @@ async def _tool_policy_dispatcher(agent, ctx: dict) -> bool | tuple[bool, str] |
                 # External policy: called with (agent, tool_name, arguments)
                 result = policy_func(agent, tool_name, ctx.get("arguments", {}))
 
-            # Async policies may await internally — resolve the coroutine here
+            # Async policies may await internally - resolve the coroutine here
             if inspect.isawaitable(result):
                 result = await result
         except Exception as exc:
@@ -248,14 +247,14 @@ async def _tool_policy_dispatcher(agent, ctx: dict) -> bool | tuple[bool, str] |
             tool_name,
             result,
         )
-        # DENIED short-circuits immediately — a single denial is conclusive.
+        # DENIED short-circuits immediately - a single denial is conclusive.
         # A string is treated as a denial with the string as the reason.
         if result is False:
             return False
         if isinstance(result, str):
             return (False, result)
 
-        # Approved — record the vote, keep checking remaining policies
+        # Approved - record the vote, keep checking remaining policies
         if result is True:
             vote = True
 
@@ -345,7 +344,7 @@ def _on_truncation_hook(runner, counter: int, max_retries: int) -> None:
     """Reactively reduce context when the LLM returns a truncated response.
 
     Fires on every truncation. Uses the calibrated max_context to attempt
-    reduction before the next retry. Does not act on the counter — retry
+    reduction before the next retry. Does not act on the counter - retry
     control remains with the runner.
     """
     cfg = runner._chatbot._config
@@ -397,8 +396,7 @@ class AgenticObject:
             inst_dir.mkdir(parents=True, exist_ok=True)
             json_path = inst_dir / "agentic_object.json"
             if not json_path.exists():
-                with open(json_path, "w") as f:
-                    json.dump(self._oap_json, f, indent=2)
+                atomic_write_text(json_path, json.dumps(self._oap_json, indent=2))
 
         self._oap_restore_hooks: dict[str, RestoreHook] = {}
         self._register_restore_hook(
@@ -444,7 +442,7 @@ class AgenticObject:
         The hook is stored in _oap_restore_hooks and fired by restore() in
         topological dependency order. Raises KeyError if name is already registered.
         """
-        # Guard: reject name collision — silent registration hides bugs.
+        # Guard: reject name collision - silent registration hides bugs.
         if name in self._oap_restore_hooks:
             raise KeyError(f"restore hook '{name}' already registered.")
 
@@ -474,7 +472,7 @@ class AgenticObject:
         ordered: list[str] = []
 
         # Kahn's algorithm: repeatedly pick a zero-in-degree node, emit it,
-        # then decrement the in-degree of each dependent — enqueue dependents
+        # then decrement the in-degree of each dependent - enqueue dependents
         # whose in-degree just hit zero
         while queue:
             name = queue.pop(0)
@@ -540,7 +538,7 @@ class AgenticObject:
         required_params = ["agent", "tool_name", "arguments"]
         params = list(sig.parameters.keys())
 
-        # Reject var-positional or var-keyword — dispatcher passes 3 kwargs.
+        # Reject var-positional or var-keyword - dispatcher passes 3 kwargs.
         if len(params) < 3 or any(
             p not in sig.parameters
             or sig.parameters[p].kind
@@ -554,7 +552,7 @@ class AgenticObject:
 
         # Resolve the policy sub-dict for this tool, allocating one if absent.
         # The sub-dict feeds _tool_policy_dispatcher on the on_tool_call hook point
-        # when the runner evaluates tool approvals — see _start_session() for wiring.
+        # when the runner evaluates tool approvals - see _start_session() for wiring.
         policies = self._oap_tool_policies.setdefault(tool_name, {})
 
         # Resolve the handle. Caller-provided takes precedence; None triggers generation.
@@ -565,7 +563,7 @@ class AgenticObject:
                 if handle not in policies:
                     break
 
-        # Reject a handle already occupied on this tool — ambiguous.
+        # Reject a handle already occupied on this tool - ambiguous.
         elif handle in policies:
             raise KeyError(f"handle '{handle}' already registered for tool '{tool_name}'")
 
@@ -599,7 +597,7 @@ class AgenticObject:
         self._oap_runner_hooks.setdefault(name, {})[hook_point] = callback
 
         # Apply to all currently running runners, each wrapped with self bound.
-        # The wrapper bridges the runner/engine layer — runner calls with
+        # The wrapper bridges the runner/engine layer - runner calls with
         # (runner, *args) but the custom hook expects (self, runner, *args).
         if apply_to_existing:
             for runner in self._oap_runner_store.values():
@@ -704,7 +702,7 @@ class AgenticObject:
 
         Walks the MRO and the instance __dict__ to find methods decorated
         with @tool or @sandbox, returning them as a dict mapping sandbox
-        name to bound method. Each returned callable is already bound —
+        name to bound method. Each returned callable is already bound -
         self is stripped from the signature so the caller receives a
         ready-to-call function taking only the remaining parameters.
         The instance __dict__ takes precedence over class-level methods,
@@ -871,7 +869,7 @@ class AgenticObject:
         session_builder = runner.sandbox_builder
         if session_builder is None:
             raise ValueError(
-                f"Session sandbox builder not set on runner — "
+                f"Session sandbox builder not set on runner - "
                 "ensure _start_session was called before sandboxed execution"
             )
         builder = SandboxBuilder("exec", base=session_builder)
@@ -1217,9 +1215,9 @@ class AgenticObject:
     def _select_chatbot(self, runner: Runner) -> ChatBot | None:
         """Resolve the chatbot for a runner from the model priority ladder.
 
-        The ladder is assembled from the sources only this layer sees — the
+        The ladder is assembled from the sources only this layer sees - the
         session's whitelist, the object's own whitelist, and the class role's
-        model pattern — and resolved against the registry's offer. None
+        model pattern - and resolved against the registry's offer. None
         means the authoritative whitelist matched nothing (hard stop); the
         runner applies the policy for that case.
 
@@ -1251,7 +1249,7 @@ class AgenticObject:
                 runner.hooks[name, hook_point] = [lambda *a, _cb=callback: _cb(self, *a)]
 
         # The object owns chatbot selection for its runners: the hook assembles
-        # the model priority ladder — session, object, class — and resolves it
+        # the model priority ladder - session, object, class - and resolves it
         # against the registry's offer.
         runner.hooks["chatbot-selection", "select_chatbot"] = [self._select_chatbot]
 
@@ -1261,7 +1259,7 @@ class AgenticObject:
         )
         runner.sandbox = runner.sandbox_builder.get_sandbox(freeze_namespaces=False)
 
-        # Check whether a message_in_process anchor is present — if so, the
+        # Check whether a message_in_process anchor is present - if so, the
         # runner was mid-processing an assistant message (e.g. crashed during
         # approval or execution). We restore the EE state from the persisted
         # context so the runner resumes from where it left off.
@@ -1366,7 +1364,7 @@ class AgenticObject:
                 runner.hooks["transitive", hook_point] = list(hook_list)
         _logger.debug("invoke_agent[%s]: stored %d hooks on runner %s", self.__class__.__name__, len(runner.hooks.hook_points()), session.uuid)
 
-        # Fire on_invoke hooks — first non-None string prevents invocation
+        # Fire on_invoke hooks - first non-None string prevents invocation
         _invocation_prevented: str | None = None
         if hooks:
             ctx = {
@@ -1482,7 +1480,7 @@ class AgenticObject:
                 await runner.wait_for_idle(timeout=timeout)
                 _logger.debug("invoke_agent[%s]: idle reached (iter %d), checking state", self.__class__.__name__, iteration)
 
-                # Check for critical error from step() — runner is in a fatal state, stop looping
+                # Check for critical error from step() - runner is in a fatal state, stop looping
                 runner.take_critical_error()
 
                 produced_data = runner.state.get("_oap_produced_data")
@@ -1715,7 +1713,7 @@ class AgenticObject:
     ) -> None:
         """Inject a user message directly into a running persistent thread.
 
-        Does not invoke the agent for a response — only queues the message.
+        Does not invoke the agent for a response - only queues the message.
         The thread must already be running.
 
         Args:
@@ -1751,7 +1749,7 @@ class AgenticObject:
         # Stop each parked runner for every stored persistent thread.
         for thread_id, runner in self._oap_runner_store.items():
             try:
-                # Skip if no event loop exists or one is already running — cannot safely stop from a GC context.
+                # Skip if no event loop exists or one is already running - cannot safely stop from a GC context.
                 try:
                     loop = asyncio.get_running_event_loop()
                     if loop.is_running():

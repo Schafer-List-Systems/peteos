@@ -1,4 +1,4 @@
-"""Tests for the AgenticObject select_chatbot hook — the model priority ladder."""
+"""Tests for the AgenticObject select_chatbot hook - the model priority ladder."""
 
 from unittest.mock import MagicMock, patch
 
@@ -55,15 +55,15 @@ def _object():
 
 
 class TestSelectionHook:
-    """Tests for AgenticObject._select_chatbot — the model priority ladder."""
+    """Tests for AgenticObject._select_chatbot - the model priority ladder."""
 
     def test_session_level_is_authoritative(self, _object, offer):
-        """A session whitelist constrains and ranks — the object level is ignored."""
+        """A session whitelist constrains and ranks - the object level is ignored."""
         runner = _mock_runner(session_priorities={"b": 1})
         assert _object._select_chatbot(runner) is offer["b"]
 
     def test_session_priority_orders_matches(self, _object, offer):
-        """Both models viable — the session priorities decide."""
+        """Both models viable - the session priorities decide."""
         runner = _mock_runner(session_priorities={"a": 10, "b": 1})
         assert _object._select_chatbot(runner) is offer["a"]
 
@@ -78,20 +78,20 @@ class TestSelectionHook:
         assert _object._select_chatbot(runner) is offer["b"]
 
     def test_role_default_matches_whole_offer(self, _object, offer):
-        """The role default '.*' matches everything — global priorities decide."""
+        """The role default '.*' matches everything - global priorities decide."""
         runner = _mock_runner(session_priorities=None, role_model=".*")
         _object._oap_json["model_priorities"] = {}
         # "b" carries the higher registry priority.
         assert _object._select_chatbot(runner) is offer["b"]
 
     def test_unfulfilled_whitelist_is_a_hard_stop(self, _object, offer):
-        """A whitelist matching nothing yields None — lower levels are never consulted."""
+        """A whitelist matching nothing yields None - lower levels are never consulted."""
         runner = _mock_runner(session_priorities={"nonexistent": 5})
         _object._oap_json["model_priorities"] = {}
         assert _object._select_chatbot(runner) is None
 
     def test_empty_whitelists_fall_through_to_global(self, _object, offer):
-        """Empty whitelists are absent — the global priorities rank the offer."""
+        """Empty whitelists are absent - the global priorities rank the offer."""
         runner = _mock_runner(session_priorities={})
         _object._oap_json["model_priorities"] = {}
         assert _object._select_chatbot(runner) is offer["b"]
