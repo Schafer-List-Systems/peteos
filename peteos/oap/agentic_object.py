@@ -1229,9 +1229,10 @@ class AgenticObject:
 
         The ladder is assembled from the sources only this layer sees - the
         session's whitelist, the object's own whitelist, and the class role's
-        model pattern - and resolved against the registry's offer. None
-        means the authoritative whitelist matched nothing (hard stop); the
-        runner applies the policy for that case.
+        model pattern - and resolved against the registry's offer. The levels
+        merge per model: a model takes its priority from the highest level
+        that names it. None means no model matched any level (hard stop);
+        the runner applies the policy for that case.
 
         Args:
             runner: The runner requesting a chatbot for its next send.

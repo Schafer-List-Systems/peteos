@@ -271,6 +271,14 @@ class Session:
         """
         return self._json_dict.get("model_priorities")
 
+    @model_priorities.setter
+    def model_priorities(self, priorities: dict[str, int] | None) -> None:
+        """Store the session's chatbot selection whitelist; None clears it."""
+        if priorities is None:
+            self._json_dict.pop("model_priorities", None)
+        else:
+            self._json_dict["model_priorities"] = priorities
+
     @classmethod
     def create(
         cls,

@@ -126,6 +126,20 @@ class TestDispatch:
         assert "Invalid priority" in output
         assert session.model_priorities == {}
 
+    async def test_model_invalid_pattern_aborts(self, chatbot_manager_mock):
+        """An invalid regular expression is rejected before anything is
+        mutated - a stored one would crash every later selection pass."""
+        session = _make_mock_session()
+        session.model_priorities = {}
+        agent = _make_mock_agent(session)
+        runner = Runner(agent=agent, session=session, chatbot=_make_mock_chatbot())
+
+        output = await runner.dispatch_command("/model gpt-( 10")
+
+        assert "Invalid model pattern" in output
+        assert session.model_priorities == {}
+        session.save.assert_not_called()
+
     async def test_model_usage_on_wrong_arg_count(self, chatbot_manager_mock):
         session = _make_mock_session()
         session.model_priorities = {}

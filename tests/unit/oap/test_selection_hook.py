@@ -57,9 +57,16 @@ def _object():
 class TestSelectionHook:
     """Tests for AgenticObject._select_chatbot - the model priority ladder."""
 
-    def test_session_level_is_authoritative(self, _object, offer):
-        """A session whitelist constrains and ranks - the object level is ignored."""
+    def test_session_level_overrides_class_ranking(self, _object, offer):
+        """A session-named model outranks the class '.*' matches."""
         runner = _mock_runner(session_priorities={"b": 1})
+        assert _object._select_chatbot(runner) is offer["b"]
+
+    def test_unfulfilled_session_level_falls_through(self, _object, offer):
+        """A session wish for an unoffered model does not block - the class
+        level's '.*' keeps every model viable and global priorities decide."""
+        runner = _mock_runner(session_priorities={"nonexistent": 5})
+        _object._oap_json["model_priorities"] = {}
         assert _object._select_chatbot(runner) is offer["b"]
 
     def test_session_priority_orders_matches(self, _object, offer):
@@ -85,8 +92,11 @@ class TestSelectionHook:
         assert _object._select_chatbot(runner) is offer["b"]
 
     def test_unfulfilled_whitelist_is_a_hard_stop(self, _object, offer):
-        """A whitelist matching nothing yields None - lower levels are never consulted."""
-        runner = _mock_runner(session_priorities={"nonexistent": 5})
+        """No model matching any level yields None - the caller applies
+        the policy for the hard stop."""
+        runner = _mock_runner(
+            session_priorities={"nonexistent": 5}, role_model="also-nonexistent-.*"
+        )
         _object._oap_json["model_priorities"] = {}
         assert _object._select_chatbot(runner) is None
 

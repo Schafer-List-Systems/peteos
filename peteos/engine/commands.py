@@ -117,8 +117,18 @@ class ModelCommand(RunnerCommand):
                 output=f"Invalid priority: {raw_priority!r} - expected an integer"
             )
 
-        # The session whitelist is authoritative - an entry here overrides
-        # object, class, and global levels.
+        # The model is a regular expression - an invalid one would crash
+        # every later selection pass, so it is rejected before anything
+        # is mutated or persisted.
+        try:
+            re.compile(model)
+        except re.error:
+            return CommandResult(
+                output=f"Invalid model pattern: {model!r} - not a valid regular expression"
+            )
+
+        # The session level overrides lower ladder levels for the models it
+        # names - models it does not name keep their lower-level priorities.
         previous = runner._chatbot
         priorities = runner.session.model_priorities or {}
         priorities[model] = priority

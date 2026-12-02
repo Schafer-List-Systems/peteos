@@ -16,24 +16,33 @@ def _chatbot(model_id: str, priority: int = 0) -> ChatBot:
 
 
 class TestLadderSemantics:
-    """Tests for absence, authority and the hard stop."""
+    """Tests for absence, the per-model merge and the hard stop."""
 
     def test_absent_levels_pass_through(self):
         """Absent levels never constrain - the global ranking decides."""
         offer = [("m1", _chatbot("m1", 5)), ("m2", _chatbot("m2", 3))]
         assert resolve_chatbot(offer, [None, None]) is offer[0][1]
 
-    def test_first_present_level_is_authoritative(self):
-        """The first level with a whitelist wins, lower levels are ignored."""
+    def test_higher_level_overrides_its_named_models(self):
+        """A model named at several levels takes the highest level's priority."""
         offer = [("gpt", _chatbot("gpt")), ("claude", _chatbot("claude"))]
-        ladder = [{"claude": 10}, {"gpt": 10}]
+        ladder = [{"claude": 10}, {"claude": 1, "gpt": 5}]
+        # claude takes the session's 10 - the object-level 1 yields; gpt
+        # keeps its object-level 5. The session's claude outranks gpt.
         assert resolve_chatbot(offer, ladder) is offer[1][1]
 
-    def test_hard_stop_beats_lower_levels(self):
-        """An unfulfilled authoritative whitelist stops the walk - even
-        though a lower level would happily match."""
+    def test_lower_level_keeps_unnamed_models(self):
+        """Models a higher level does not name keep their lower-level values."""
+        offer = [("gpt", _chatbot("gpt")), ("claude", _chatbot("claude"))]
+        ladder = [{"claude": 1}, {"gpt": 10}]
+        # claude gets the session's 1; gpt keeps the object-level 10 and
+        # outranks claude - the session did not name gpt.
+        assert resolve_chatbot(offer, ladder) is offer[0][1]
+
+    def test_hard_stop_only_when_nothing_matches_anywhere(self):
+        """No model matching any level - nothing is viable."""
         offer = [("gpt", _chatbot("gpt"))]
-        assert resolve_chatbot(offer, [{"nonexistent": 5}, ".*"]) is None
+        assert resolve_chatbot(offer, [{"nonexistent": 5}, "gpt-.*"]) is None
 
     def test_empty_dict_and_empty_string_are_absent(self):
         """Degenerate levels constrain nothing and never hard-stop."""
